@@ -1,6 +1,6 @@
 # Corresponding source for GPL and LGPL components
 
-The kernel, BusyBox and e2fsprogs in `files/` are free software. The complete corresponding source for the exact versions in this distribution is attached to the [`v1.0.0` release](https://github.com/xwl2256-commits/linux-on-iphone/releases/tag/v1.0.0) of this repository, and is available from the original sites listed below. This offer is valid for at least three years from the release date.
+The kernel, BusyBox and e2fsprogs in `files/` are free software. The complete corresponding source for the exact versions in this distribution is attached to the [`v1.0.0` release](https://github.com/xwl2256-commits/microterm-for-minis/releases/tag/v1.0.0) of this repository, and is available from the original sites listed below. This offer is valid for at least three years from the release date.
 
 | Program | Where it is in `files/` | Source archive (release asset and upstream) | SHA-256 |
 |---|---|---|---|

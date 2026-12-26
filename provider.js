@@ -1,4 +1,4 @@
-// Independent Minis adaptation using MicroTerm and TinyARM (Apache-2.0). See licenses/NOTICE.md.
+// Unofficial Minis adaptation of MicroTerm and TinyARM by xlab (Apache-2.0); not an official release of either project. See licenses/NOTICE.md.
 // A computer with no server: Alpine Linux (arm64) in an emulator (TinyARM and
 // the workers of MicroTerm, Apache-2.0) inside this computer's browser page
 // on the phone. The system is Alpine's own root file system, downloaded from
@@ -27,10 +27,10 @@ const ALPINE = 'https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/alp
 const DISK_MB = 65536;
 const KEPT = { signal: null }; // the page's, not a command's
 
-class MicroTerm extends ComputerProvider {
-  static id = 'io.github.linux-on-iphone';
-  static name = 'Linux on this iPhone';
-  static version = '1.0.0';
+class MicroTermForMinis extends ComputerProvider {
+  static id = 'io.github.xwl2256-commits.microterm-for-minis';
+  static name = 'MicroTerm for Minis (unofficial)';
+  static version = '1.0.1';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;
@@ -44,7 +44,7 @@ class MicroTerm extends ComputerProvider {
   };
   static fields = [
     { key: 'system', type: 'text', label: 'Alpine System', required: true, default: ALPINE, help: 'A root file system for arm64 (.tar.gz) from Alpine or a mirror. Used once, for a new computer; its packages come from the same place.' },
-    { key: 'source', type: 'text', label: 'Emulator Files', required: true, default: 'https://raw.githubusercontent.com/xwl2256-commits/linux-on-iphone/main', help: 'The address of the folder with files.json. Needed for the first start only.' },
+    { key: 'source', type: 'text', label: 'Emulator Files', required: true, default: 'https://raw.githubusercontent.com/xwl2256-commits/microterm-for-minis/main', help: 'The address of the folder with files.json. Needed for the first start only.' },
     { key: 'cores', type: 'number', label: 'CPU Cores', default: 4 },
     { key: 'memory', type: 'number', label: 'Memory (GB)', default: 1, help: 'From 0.5 to 1. The emulator needs some more on top. With too much for this phone, iOS ends the computer when it fills its memory.' }
   ];
@@ -221,4 +221,4 @@ class MicroTerm extends ComputerProvider {
     return { os, version };
   }
 }
-registerComputerProvider(MicroTerm);
+registerComputerProvider(MicroTermForMinis);

@@ -1,4 +1,4 @@
-# Linux on this iPhone
+# MicroTerm for Minis (unofficial)
 
 Run Alpine Linux (arm64) locally in [Minis](https://github.com/OpenMinis/OpenMinis) on iPhone. This independent computer provider adapts the browser workers from [MicroTerm](https://trylle.com/xlab/microterm) and the [TinyARM](https://trylle.com/xlab/tinyarm) emulator by xlab. It is not an official release of either project. No remote machine is required.
 
@@ -7,10 +7,10 @@ Run Alpine Linux (arm64) locally in [Minis](https://github.com/OpenMinis/OpenMin
 1. In a compatible iOS build of Minis, open **Settings → Computers → + → Add a Custom Computer Provider**. Review [provider.js](provider.js) and import this address:
 
    ```text
-   https://raw.githubusercontent.com/xwl2256-commits/linux-on-iphone/main/provider.js
+   https://raw.githubusercontent.com/xwl2256-commits/microterm-for-minis/main/provider.js
    ```
 
-2. Add a computer using **Linux on this iPhone**. **Enable Phone Network before running the first command.** It is off by default. Initial setup needs it to install bash, curl and networking tools, even if the built-in test passes without it.
+2. Add a computer using **MicroTerm for Minis (unofficial)**. **Enable Phone Network before running the first command.** It is off by default. Initial setup needs it to install bash, curl and networking tools, even if the built-in test passes without it.
 3. Select the computer in a chat. Run `uname -m` (expect `aarch64`) and `cat /etc/alpine-release`. To add tools, run `apk add python3 nodejs npm git`.
 
 Use Wi-Fi for setup. The first start fetches about 14 MB from this repo, then the Alpine minirootfs and packages from [Alpine Linux](https://alpinelinux.org/) or your configured mirror. Only use sources you trust: a checksum in a downloaded manifest detects corruption, not a malicious publisher.
