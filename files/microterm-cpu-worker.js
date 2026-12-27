@@ -212,7 +212,7 @@ self.onmessage = async (event) => {
       bootTimeOriginMs,
     );
 
-    if (jitHost) jitHost.collectWhenAsked(wasiImport);
+    if (jitHost) jitHost.collectWhenAsked(wasiImport, performance.timeOrigin - bootTimeOriginMs || 0);
     const instance = await WebAssembly.instantiate(wasmModule, {
       env: { memory },
       wasi_snapshot_preview1: wasiImport,

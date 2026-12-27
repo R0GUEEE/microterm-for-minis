@@ -586,5 +586,5 @@ let collectedAt = 0;
 new BroadcastChannel('collect').onmessage = () => {
   if (performance.now() - collectedAt < 1000) return;
   collectedAt = performance.now();
-  try { new ArrayBuffer(128 << 20).transfer(0); } catch (_) {}
+  try { new ArrayBuffer(128 << 20, { maxByteLength: 128 << 20 }).transferToFixedLength(0); } catch (_) {}
 };

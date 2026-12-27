@@ -30,11 +30,11 @@ The following changes are marked in each file. Each modified JavaScript file sta
 
 | File | Upstream | Change |
 |---|---|---|
-| `files/microterm-worker.js` | MicroTerm | Accepts gzip pieces; fixed cache tag for saved machines; disk request batching; memory and buffer limits; phone folder access over 9P; coordinated garbage collection. |
-| `files/microterm-cpu-worker.js` | MicroTerm | Disk access changes, the SharedArrayBuffer fallback, coordinated garbage collection and use of the Minis code library hook (inactive in this distribution). |
+| `files/microterm-worker.js` | MicroTerm | Accepts gzip pieces; fixed cache tag for saved machines; disk request batching; memory and buffer limits, with the emulator's memory given at its start; phone folder access over 9P; a clock in WebAssembly; coordinated garbage collection. |
+| `files/microterm-cpu-worker.js` | MicroTerm | Disk access changes, the SharedArrayBuffer fallback, a clock in WebAssembly, coordinated garbage collection and use of the Minis code library hook (inactive in this distribution). |
 | `files/opfs-disk-worker.js` | MicroTerm | Larger multi-page disk requests and the matching disk-side garbage collection hook. |
-| `files/tinyarm-jit.js` | TinyARM | Garbage collection coordination across cores. |
-| `files/tinyarm.wasm` | TinyARM | Built from the pinned revision with changes to disk requests, idle core wake-up, 9P handling and Wasm code generation. |
+| `files/tinyarm-jit.js` | TinyARM | Garbage collection coordination across cores, also every 30 seconds; a clock in WebAssembly that leaves no garbage. |
+| `files/tinyarm.wasm` | TinyARM | Built from the pinned revision with changes to disk requests, idle core wake-up, 9P handling, use of memory given at the start, Wasm code generation and going on between compiled blocks without tail calls. |
 | `files/browser_wasi_shim/index.js` | browser_wasi_shim | `fd_pwrite` now passes a `subarray` view of the buffer instead of a `slice` copy. |
 | `files/microterm-ext4-template.mtsparse.gz` | MicroTerm | Rebuilt with more inodes for the 64 GB disk. |
 | `sources/linux_arm64_config` | TinyARM layers-converter | `CONFIG_FUSE_FS=y`. |

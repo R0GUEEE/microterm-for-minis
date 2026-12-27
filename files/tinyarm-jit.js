@@ -178,6 +178,8 @@ const RECORD_TO = "";
     return cachedStubFn;
   }
 
+  const CLOCK = Uint8Array.from(atob('AGFzbQEAAAABDQJgAX8BfGADf35/AX8CEQIBZQFtAgMAgIAEAWUBbgAAAwIBAQcFAQFjAAEKLQErACACIAAEfiAAEABEAAAAAICELkGinvwGBSAAEAD8BkLAhD1+CzcAAEEACw=='), c => c.charCodeAt(0));
+
   class TinyArmJitHost {
     constructor(opts = {}) {
       this.memory = opts.memory || null;
@@ -257,9 +259,9 @@ const RECORD_TO = "";
 
     _nudgeGc() {
       try {
-        const ab = new ArrayBuffer(this.nudgeBytes);
-        if (this.detachNudges && typeof ab.transfer === 'function') {
-          ab.transfer(0);
+        const ab = new ArrayBuffer(this.nudgeBytes, { maxByteLength: this.nudgeBytes });
+        if (this.detachNudges && typeof ab.transferToFixedLength === 'function') {
+          ab.transferToFixedLength(0);
         }
         this.gcNudges += 1;
         if (this.gcNudges % 4 === 0) {
@@ -271,18 +273,19 @@ const RECORD_TO = "";
       }
     }
 
-    collectWhenAsked(wasi) {
-      const clock = wasi.clock_time_get;
-      wasi.clock_time_get = (id, precision, ptr) => {
-        if (this.asks && this.asks[0] !== this.asksSeen && performance.now() - this.collectedAt >= 1000) {
-          this.asksSeen = this.asks[0];
-          this.collectedAt = performance.now();
+    collectWhenAsked(wasi, offset) {
+      const now = id => {
+        const at = performance.now(), since = at - this.collectedAt;
+        if (since >= 30000 || since >= 1000 && this.asks && this.asks[0] !== this.asksSeen) {
+          this.asksSeen = this.asks ? this.asks[0] : 0;
+          this.collectedAt = at;
           try {
-            for (let i = 0; i < 32; i += 1) new ArrayBuffer(128 << 20).transfer(0);
+            for (let i = 0; i < 32; i += 1) new ArrayBuffer(128 << 20, { maxByteLength: 128 << 20 }).transferToFixedLength(0);
           } catch (_) {}
         }
-        return clock(id, precision, ptr);
+        return id ? Math.max(0, offset + at) : Date.now();
       };
+      wasi.clock_time_get = new WebAssembly.Instance(new WebAssembly.Module(CLOCK), { e: { m: this.memory, n: now } }).exports.c;
     }
 
     _costFeedback() {

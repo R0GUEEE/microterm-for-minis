@@ -91,20 +91,20 @@
    "bytes": 261
   },
   "microterm-cpu-worker.js": {
-   "sha256": "c92da6b2a1e844acfea535d3655f70ce6ca54edb281cf87e87b6a096d2b10b27",
-   "bytes": 8924
+   "sha256": "17a600d8a578d62ef068ac377b93084a8a88765459990770ef0aef09ed6397ef",
+   "bytes": 8972
   },
   "microterm-ext4-template.mtsparse.gz": {
    "sha256": "7da3e9ad0ef7f9fea1b3fa18ac929ab4b12e24c5c44ab3794ef0f29ab834c0ac",
    "bytes": 900
   },
   "microterm-worker.js": {
-   "sha256": "4f4f3460f84bdb060932a045814420761eb38c5a2c0b14266afd57af51066ef2",
-   "bytes": 90557
+   "sha256": "c099a4bca4981da6d8899562c080ca1ed0ca7e0ee10b956cca0f3d0e2e802e19",
+   "bytes": 90560
   },
   "opfs-disk-worker.js": {
-   "sha256": "5622642a81e27f48bd6cb8532268cc479d7cd67619c8091729453862c43a52a4",
-   "bytes": 17734
+   "sha256": "ca1bc361f8ba9163feac58bdea6aa84ba5a37a1de1bcfec592675521355c5e1d",
+   "bytes": 17777
   },
   "rootfs-000.bin.gz": {
    "sha256": "19e859a826206e2e6557af031fe8a2e0c5f9d1500f838516e78e3339403656c5",
@@ -123,12 +123,12 @@
    "bytes": 1210666
   },
   "tinyarm-jit.js": {
-   "sha256": "465b79a8b443d04f67f5152c32d79ad074ebeea5d52136d1b4998befba2b0858",
-   "bytes": 17394
+   "sha256": "596dd1d94ff680f480daea6158962f700acf273a405aead73333a909196b7cac",
+   "bytes": 17844
   },
   "tinyarm.wasm": {
-   "sha256": "9ed82625d43569dd13b9fdd995755db41de2350b4429395d990c72c819d4bee6",
-   "bytes": 2939246
+   "sha256": "720bf48260e844f918629c15b4ac5c2324ce00b0846a83668ca2ac39c00ee132",
+   "bytes": 2940350
   }
  }
 }

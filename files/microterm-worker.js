@@ -1,6 +1,6 @@
 // Modified for the Minis iPhone provider (2026-12-26). Derived from xlab/MicroTerm. See licenses/NOTICE.md.
 if (typeof SharedArrayBuffer === 'undefined') { try { self.SharedArrayBuffer = new WebAssembly.Memory({initial: 0, maximum: 0, shared: true}).buffer.constructor; } catch (e) {} }
-self.WASM_TAG = '9ed82625d43569dd';
+self.WASM_TAG = '720bf48260e844f9';
 /* global WASI, ConsoleStdout, Directory, File, Fd, PreopenDirectory, wasi, TinyArmJitHost */
 /* Microterm TinyARM Wasm + SMP + JIT + Chunked R2/OPFS + Workspace + WSNet Worker */
 
@@ -2235,7 +2235,7 @@ function allocateSharedWasmMemory(isIOS, maxMemoryPages) {
       : [65536, 49152, 32768, 16384, 8192];
   for (const cap of caps) {
     try {
-      const memory = new WebAssembly.Memory({initial: 512, maximum: cap, shared: true});
+      const memory = new WebAssembly.Memory({initial: cap, maximum: cap, shared: true});
       const grantedWasmMiB = Math.floor((cap * 64) / 1024);
       return {memory, grantedWasmMiB};
     } catch (_) {}
@@ -2508,7 +2508,7 @@ async function boot(message) {
         : `Booting ${message.manifest?.label || 'Linux'} (${smpCount}c${jitEnabled ? ', JIT' : ''})...`,
     );
     const tInst0 = performance.now();
-    if (jitHost) jitHost.collectWhenAsked(importObj.wasi_snapshot_preview1);
+    if (jitHost) jitHost.collectWhenAsked(importObj.wasi_snapshot_preview1, 0);
     const wasmInstance = await WebAssembly.instantiate(wasmModule, importObj);
     const instantiateMs = Math.round(performance.now() - tInst0);
     if (jitHost) {
