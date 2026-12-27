@@ -185,7 +185,7 @@ self.onmessage = async (event) => {
       msg.guestClock,
     );
 
-    if (jitHost) jitHost.collectWhenAsked(wasiImport, performance.timeOrigin - bootTimeOriginMs || 0);
+    if (jitHost) jitHost.collectWhenAsked(wasiImport);
     const instance = await WebAssembly.instantiate(wasmModule, {
       env: { memory },
       wasi_snapshot_preview1: wasiImport,

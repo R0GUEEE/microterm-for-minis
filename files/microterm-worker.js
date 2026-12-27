@@ -2409,7 +2409,7 @@ async function boot(message) {
         : `Booting ${message.manifest?.label || 'Linux'} (${smpCount}c${jitEnabled ? ', JIT' : ''})...`,
     );
     const tInst0 = performance.now();
-    if (jitHost) jitHost.collectWhenAsked(importObj.wasi_snapshot_preview1, 0);
+    if (jitHost) jitHost.collectWhenAsked(importObj.wasi_snapshot_preview1);
     const wasmInstance = await WebAssembly.instantiate(wasmModule, importObj);
     const instantiateMs = Math.round(performance.now() - tInst0);
     if (jitHost) {

@@ -7,7 +7,7 @@ const source = (f) => fs.readFileSync('files/' + f, 'utf8');
 const worker = (name, time, origin) => {
   const ctx = vm.createContext({
     postMessage: (m) => events.push(m.details),
-    TextEncoder,
+    atob, TextEncoder,
     TextDecoder,
     URL,
     console,
@@ -52,7 +52,7 @@ t.fail = true;
 assert.equal(main.createGuestClock().shared[1], 0n);
 t.fail = false;
 console.log('OK: unavailable, fractional monotonic, coarse, frozen, throwing Temporal');
-const mem = { buffer: new ArrayBuffer(512) },
+const mem = new WebAssembly.Memory({initial:1,maximum:2,shared:true}),
   v = new DataView(mem.buffer);
 function read(imp, id = 1) {
   assert.equal(imp.clock_time_get(id, 1n, 0), 0);
@@ -74,7 +74,15 @@ for (const reason of ['backwards', 'forward', 'exception', 'drift']) {
   const now = main.installGuestClock(a, () => mem, clock, 30);
   main.installPollOneoff(obj, 0, now);
   t.step = 0n;
-  assert.equal(read(a), BigInt(t.ms - 30) * 1000000n);
+  // Exercise the final imports after JIT/GC wrapping, not only the installer.
+  for (const [ctx, api, offset] of [[main,a,0],[cpu,b,95]]) {
+    const host = new ctx.TinyArmJitHost({memory:mem});
+    host.collectWhenAsked(api, offset);
+    const first = read(api);
+    t.wall += 1000n;
+    assert.equal(read(api)-first, 1000n, 'JIT must not overwrite the guarded guest clock');
+  }
+  assert.equal(read(a), BigInt(t.ms - 30) * 1000000n + 2000n);
   assert.equal(read(b), read(a));
   for (const imp of [a, b]) {
     assert.equal(res(imp), 1000n);

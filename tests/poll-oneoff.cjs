@@ -11,7 +11,7 @@ function worker(main) {
   const memory = {buffer: new ArrayBuffer(1024)};
   const v = new DataView(memory.buffer);
   const ctx = vm.createContext({
-    TextEncoder, TextDecoder, URL, Blob, console, AbortController, setTimeout, clearTimeout,
+    atob, TextEncoder, TextDecoder, URL, Blob, console, AbortController, setTimeout, clearTimeout,
     performance: real ? performance : {timeOrigin: 0, now: () => ctx.ms},
     importScripts(...names) {
       for (const f of names) vm.runInContext(fs.readFileSync('files/' + f, 'utf8'), ctx, {filename: f});
