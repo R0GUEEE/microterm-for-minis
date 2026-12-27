@@ -121,8 +121,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 lab/build.py
+          cmp lab/tinyarm.wasm dist/trng/tinyarm.wasm
+          python3 lab/package.py dist/trng/tinyarm.wasm dist/trng/provider.js
+          node lab/test.mjs dist/trng/provider.js
           cd dist/trng
-          sha256sum tinyarm.wasm > SHA256SUMS
+          sha256sum tinyarm.wasm provider.js > SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - name: Upload lab emulator separately from Enhanced
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
