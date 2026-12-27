@@ -24,6 +24,10 @@ Alpine Linux is not included. At first start the phone downloads the Alpine mini
 
 Not included in this distribution: runc, vmtouch, and the optional precompiled code cache (`jit-lib.*`) that earlier builds used.
 
+## Enhanced fork changes
+
+The Enhanced fork adds WASI poll and clock fixes, JIT clock preservation, and a Web Crypto bridge to the MicroTerm Workers. TinyARM also includes a WASI-only virtual SMCCC TRNG firmware interface. See the `*-enhanced.patch` files and `src/smccc_trng.zig`. The original boot image, agent and kernel are unchanged.
+
 ## Changes made to upstream files
 
 The following changes are marked in each file. Each modified JavaScript file starts with a `Modified for the Minis iPhone provider` comment that names the upstream project. `tinyarm.wasm` is binary and cannot carry a comment; this section is its modification notice.
