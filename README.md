@@ -1,3 +1,29 @@
+# MicroTerm Enhanced 1.0.2
+
+This branch contains an independent fork of [MicroTerm for Minis v1.0.2](https://github.com/xwl2256-commits/microterm-for-minis/tree/3871d54d7c59d6bb6b0a94e163ef2df64da614fc). It fixes WASI `poll_oneoff` deadline selection, adds a guarded cross-core monotonic clock, and keeps that clock active under the updated JIT garbage collector. The clock falls back to native timing if finer timestamps are unavailable or inconsistent. Resolution is not an accuracy guarantee.
+
+**Install Enhanced:** Review [enhanced/provider.js](enhanced/provider.js) and import this URL in Minis → Settings → Computers → Add a Custom Computer Provider:
+
+```text
+https://raw.githubusercontent.com/nicholas-1vbw/microterm-for-minis/enhanced/enhanced/provider.js
+```
+
+The provider runs commands and can access authorized phone files, commands and network connections. Use **MicroTerm Enhanced** with Phone Network enabled for setup. It has its own ID (`local.minis.microterm-enhanced`); it does not migrate the original provider’s disk. Existing Enhanced users should keep their computer and back up important files before updating. The first boot after the emulator change is a cold boot. Run `mt-clock` as a standalone chat shell command to check the clock mode and build (`d8e3e36`).
+
+**Rebuild from a full clone** (Python 3.10+, Git, Node 20+ for tests):
+
+```sh
+python3 scripts/enhanced.py enhanced/legacy-1.0.0.js /tmp/enhanced.js
+cmp /tmp/enhanced.js enhanced/provider.js
+node tests/enhanced.mjs /tmp/enhanced.js
+node tests/clock.cjs && node tests/clock-smp.cjs
+node tests/poll-oneoff.cjs && node tests/poll-oneoff.cjs --real
+```
+
+The legacy JS is the pinned input for the rollback path. The root `provider.js` is the upstream build template’s original output, **not the Enhanced installer**. Upstream instructions and compatibility notes follow.
+
+---
+
 # MicroTerm for Minis (unofficial)
 
 Run Alpine Linux (arm64) locally in [Minis](https://github.com/OpenMinis/OpenMinis) on iPhone. This independent computer provider adapts the browser workers from [MicroTerm](https://trylle.com/xlab/microterm) and the [TinyARM](https://trylle.com/xlab/tinyarm) emulator by xlab. It is not an official release of either project. No remote machine is required.
