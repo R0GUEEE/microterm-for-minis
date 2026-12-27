@@ -117,3 +117,17 @@ jobs:
           path: dist/enhanced/
           if-no-files-found: error
           retention-days: 7
+      - name: Test SMCCC firmware and build isolated lab emulator
+        run: |
+          set -euo pipefail
+          python3 lab/build.py
+          cd dist/trng
+          sha256sum tinyarm.wasm > SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload lab emulator separately from Enhanced
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trng-lab-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/trng/
+          if-no-files-found: error
+          retention-days: 7
