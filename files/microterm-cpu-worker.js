@@ -177,7 +177,7 @@ function makeMinimalWasi(memory, cpuIndex, postLog, bootTimeOriginMs, guestClock
     sock_shutdown: () => ERRNO_NOSYS,
   };
 
-  const monotonicNow = installGuestClock(base, () => memory, guestClock, bootTimeOriginMs);
+  const monotonicNow = installGuestClock(base, () => memory, guestClock, bootTimeOriginMs, cpuIndex);
   return new Proxy(base, {
     get(target, prop) {
       if (prop in target) return target[prop];

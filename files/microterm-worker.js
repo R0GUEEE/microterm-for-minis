@@ -2462,7 +2462,7 @@ async function boot(message) {
 
     const args = useSnapshot ? [...baseArgs, '-snapshot', '/snap/snapshot.bin'] : [...baseArgs];
     const wasiInstance = new WASI(args, env, fds, {debug: !!message.wasiDebug});
-    const guestClock = createGuestClock();
+    const guestClock = await prepareGuestClock();
     const monotonicNow = installGuestClock(
       wasiInstance.wasiImport, () => wasiInstance.inst.exports.memory, guestClock, performance.timeOrigin,
     );

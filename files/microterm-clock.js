@@ -1,51 +1,174 @@
-// On some iOS WebKit builds, even isolated workers see only whole milliseconds
-// from performance.now(). Use Temporal only if it actually advances within one
-// such tick. Keep the original WASI paths on hosts with a finer monotonic clock.
-function createGuestClock() {
-  if (typeof Temporal === 'undefined') return null;
+// WebKit can expose whole milliseconds even to isolated workers. Temporal
+// provides wall time, not a monotonic clock. Only use it as a guarded delta.
+const CLOCK_MS = 1000000n;
+
+function clockEvent(mode, reason, detail = {}) {
   try {
-    let step = 1000000n;
-    let last = Temporal.Now.instant().epochNanoseconds;
-    for (let i = 0; i < 128; i++) {
-      const ms = performance.now();
-      if (!Number.isInteger(ms)) return null;
-      const wall = Temporal.Now.instant().epochNanoseconds;
-      if (wall < last) return null;
-      if (wall > last && wall - last < step) step = wall - last;
-      last = wall;
-      if (i >= 32 && step < 1000000n && performance.now() === ms) {
-        const epoch = wall - BigInt(ms) * 1000000n;
-        const shared = new BigInt64Array(new SharedArrayBuffer(16));
-        return { epoch, step, shared };
-      }
-    }
-  } catch (_) { /* Temporal or shared memory unavailable */ }
-  return null;
+    postMessage({type: 'worker-debug', event: 'guest-clock', level: 'info',
+      details: {mode, reason, ms: Math.round(performance.now()), ...detail}});
+  } catch (_) { /* Diagnostics must never fail a clock read. */ }
 }
 
-// Anchor all CPUs to the boot worker. Wall time can be adjusted, so bound it
-// against the existing aligned monotonic clock and fall back for the whole VM
-// on a jump. Slot 0 is the last published time; slot 1 latches fallback.
-function installGuestClock(imports, memory, clock, origin) {
+// Require repeated advances bracketed by the SAME monotonic tick. Do not
+// mistake sub-nanosecond floating-point residue for a high-resolution clock.
+function sampleGuestClock() {
+  let step = CLOCK_MS, count = 0, last;
+  for (let i = 0; i < 256; i++) {
+    const before = performance.now();
+    if (Math.abs(before - Math.round(before)) > 0.0000005) return {reason: 'native-fine'};
+    const wall = Temporal.Now.instant().epochNanoseconds;
+    const after = performance.now();
+    if (last && wall < last.wall) return {reason: 'probe-backward'};
+    if (last && last.before === after && wall > last.wall) {
+      const delta = wall - last.wall;
+      if (delta < step) step = delta;
+      if (++count >= 4 && step < CLOCK_MS) {
+        return {epoch: wall - BigInt(Math.round(after)) * CLOCK_MS, step};
+      }
+    }
+    last = {before, wall};
+  }
+  return {reason: 'no-subtick'};
+}
+
+function probeGuestClock() {
+  try { return sampleGuestClock(); }
+  catch (_) { return {reason: 'probe-error'}; }
+}
+
+// Only delay startup after an inconclusive first sample. A fast snapshot
+// restore can otherwise dispatch a guest command before the first retry.
+async function prepareGuestClock() {
+  const clock = createGuestClock();
+  if (!clock || clock.shared[1] > 0n) return clock;
+  let previous;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    const sample = probeGuestClock();
+    if (sample.epoch > 0n && previous && compatibleEpochs(sample.epoch, previous)) {
+      clock.shared[2] = sample.step;
+      clock.shared[1] = sample.epoch;
+      clockEvent('fine', 'boot-retry', {stepNs: Number(sample.step)});
+      break;
+    }
+    previous = sample.epoch;
+  }
+  return clock;
+}
+
+function compatibleEpochs(a, b) {
+  return a - b <= CLOCK_MS && b - a <= CLOCK_MS;
+}
+
+function createGuestClock() {
+  if (typeof Temporal === 'undefined') {
+    clockEvent('native', 'no-temporal');
+    return null;
+  }
+  const sample = probeGuestClock();
+  if (sample.reason === 'native-fine') {
+    clockEvent('native', sample.reason);
+    return null;
+  }
+  try {
+    // [global time floor, positive epoch / zero retry / negative fault, resolution].
+    // Only CPU 0 can enable fine time. Any CPU can invalidate its epoch.
+    const shared = new BigInt64Array(new SharedArrayBuffer(24));
+    Atomics.compareExchange(shared, 0, 0n, 0n);
+    if (sample.epoch > 0n) {
+      shared[1] = sample.epoch;
+      shared[2] = sample.step;
+      clockEvent('fine', 'boot', {stepNs: Number(sample.step)});
+    } else {
+      clockEvent('coarse', sample.reason || 'invalid-epoch');
+    }
+    return {shared};
+  } catch (_) {
+    clockEvent('native', 'no-shared-atomics');
+    return null;
+  }
+}
+
+const clockReasons = ['wall-backward', 'drift', 'read-error', 'no-subtick', 'probe-backward', 'probe-error', 'native-fine'];
+
+function installGuestClock(imports, memory, clock, origin, cpu = 0) {
   if (!clock) return null;
-  const { epoch, step, shared } = clock;
+  const {shared} = clock;
   const offset = performance.timeOrigin - origin;
   const coarse = () => BigInt(Math.round(Math.max(0, performance.now() + offset) * 1e6));
-  let previous = 0n;
+  let previousWall = 0n, previousEpoch = 0n, candidate = null;
+  let retryAt = 0n, checkAt = 0n, verifyAt = coarse() + 30000n * CLOCK_MS, failures = 0, notices = 0;
+
+  // Synchronous Wasm can block the event loop indefinitely. Retry on reads,
+  // never on a JS timer. Require two consistent probes in separate windows.
+  function recover(ns) {
+    const sample = probeGuestClock();
+    if (sample.epoch > 0n && candidate && compatibleEpochs(sample.epoch, candidate)) {
+      Atomics.store(shared, 2, sample.step);
+      Atomics.store(shared, 1, sample.epoch);
+      failures = 0;
+      candidate = null;
+      if (notices++ < 16) clockEvent('fine', 'recovered', {stepNs: Number(sample.step)});
+      return;
+    }
+    const good = sample.epoch > 0n;
+    const wait = good ? 50 : Math.min(5000, 100 * 2 ** Math.min(6, failures++));
+    candidate = good ? sample.epoch : null;
+    retryAt = ns + BigInt(wait) * CLOCK_MS;
+  }
+
+  function fallback(epoch, reason) {
+    // CPU 0 cannot process queued worker messages while executing Wasm.
+    // Publish the fault and CPU (up to 8 cores) with the mode transition.
+    const code = cpu * clockReasons.length + clockReasons.indexOf(reason) + 1;
+    Atomics.compareExchange(shared, 1, epoch, -BigInt(code));
+  }
 
   function now() {
     let ns = coarse();
-    if (!Atomics.load(shared, 1)) {
+    const epoch = Atomics.load(shared, 1);
+    if (epoch <= 0n) {
+      if (!cpu && epoch < 0n) {
+        const code = Number(-epoch) - 1;
+        const reason = clockReasons[code % clockReasons.length];
+        if (notices++ < 16) clockEvent('coarse', reason, {cpu: Math.floor(code / clockReasons.length)});
+        retryAt = ns + 250n * CLOCK_MS;
+        Atomics.store(shared, 1, 0n);
+      }
+      if (!cpu && ns >= retryAt) recover(ns);
+    } else {
       try {
-        const fine = Temporal.Now.instant().epochNanoseconds - epoch;
-        // Allow for quantization of both workers' time origins and the anchor.
-        if (fine < previous || fine < ns - 3000000n || fine > coarse() + 3000000n) {
-          Atomics.store(shared, 1, 1n);
-        } else {
-          previous = ns = fine;
+        const wall = Temporal.Now.instant().epochNanoseconds;
+        const fine = wall - epoch;
+        const end = coarse();
+        const tight = end === ns;
+        if (epoch === previousEpoch && wall < previousWall) {
+          fallback(epoch, 'wall-backward');
+        } else if (fine < ns - 3000000n || fine > end + 3000000n) {
+          fallback(epoch, 'drift');
+        } else if (Atomics.load(shared, 1) === epoch) {
+          previousEpoch = epoch;
+          previousWall = wall;
+          // Precision can change after a WebView lifecycle transition.
+          if (!cpu && ns >= verifyAt) {
+            verifyAt = ns + 30000n * CLOCK_MS;
+            const sample = probeGuestClock();
+            if (sample.reason) fallback(epoch, sample.reason);
+            else Atomics.store(shared, 2, sample.step);
+          }
+          if (Atomics.load(shared, 1) === epoch) ns = fine;
+          // Correct slow drift without continually chasing quantization noise.
+          // Only use a tight bracket on CPU 0. Never move the time floor.
+          if (!cpu && tight && end >= checkAt) {
+            checkAt = end + 1000n * CLOCK_MS;
+            const error = fine - end;
+            if (error > 1500000n || error < -1500000n) {
+              Atomics.compareExchange(shared, 1, epoch, epoch + (error > 0n ? 100000n : -100000n));
+            }
+          }
         }
       } catch (_) {
-        Atomics.store(shared, 1, 1n);
+        fallback(epoch, 'read-error');
       }
     }
     // A per-worker clamp would allow time to regress on CPU migration, notably
@@ -68,7 +191,7 @@ function installGuestClock(imports, memory, clock, origin) {
   };
   imports.clock_res_get = (id, ptr) => {
     if (id !== monotonic) return clock_res_get(id, ptr);
-    const resolution = Atomics.load(shared, 1) ? 1000000n : step;
+    const resolution = Atomics.load(shared, 1) > 0n ? Atomics.load(shared, 2) : CLOCK_MS;
     new DataView(memory().buffer).setBigUint64(ptr >>> 0, resolution, true);
     return 0;
   };
