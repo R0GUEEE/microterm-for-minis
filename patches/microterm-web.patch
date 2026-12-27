@@ -1,0 +1,580 @@
+--- a/webapp/public/tinyarm/microterm-worker.js
++++ b/webapp/public/tinyarm/microterm-worker.js
+@@ -1,3 +1,6 @@
++// Modified for the Minis iPhone provider (2026-12-26). Derived from xlab/MicroTerm. See licenses/NOTICE.md.
++if (typeof SharedArrayBuffer === 'undefined') { try { self.SharedArrayBuffer = new WebAssembly.Memory({initial: 0, maximum: 0, shared: true}).buffer.constructor; } catch (e) {} }
++self.WASM_TAG = '__WASM_TAG__';
+ /* global WASI, ConsoleStdout, Directory, File, Fd, PreopenDirectory, wasi, TinyArmJitHost */
+ /* Microterm TinyARM Wasm + SMP + JIT + Chunked R2/OPFS + Workspace + WSNet Worker */
+ 
+@@ -234,6 +237,12 @@
+ // ---------------------------------------------------------------------------
+ // RootFS Inodes: OPFS SyncAccessHandle (zero JS heap RAM!) + Chunked Memory fallback
+ // ---------------------------------------------------------------------------
++let ioBuffer = new Uint8Array(1 << 20);
++function ioBytes(n) {
++  if (n > ioBuffer.length) ioBuffer = new Uint8Array(n);
++  return ioBuffer.subarray(0, n);
++}
++
+ class OpfsSyncFileInode {
+   constructor(syncHandle, size) {
+     this.ino = 0x200001n;
+@@ -252,7 +261,7 @@
+   readRange(offset, length) {
+     if (offset < 0 || offset >= this.size || length <= 0) return new Uint8Array(0);
+     const actual = Math.min(length, this.size - offset);
+-    const out = new Uint8Array(actual);
++    const out = ioBytes(actual);
+     const n = this.handle.read(out, {at: offset});
+     return n === actual ? out : out.subarray(0, n);
+   }
+@@ -349,8 +358,8 @@
+     const off = Number(offset);
+     const len = Number(length);
+     if (off < 0 || off >= size || len <= 0) return new Uint8Array(0);
+-    const actual = Math.min(len, size - off);
+-    const out = new Uint8Array(actual);
++    const actual = Math.min(len, size - off, 4 << 20); // the emulator asks for the rest
++    const out = ioBytes(actual);
+     let done = 0;
+     while (done < actual) {
+       const take = Math.min(actual - done, 4 * 1024 * 1024);
+@@ -507,7 +516,10 @@
+     Atomics.store(this.ctrl, 4, len | 0);
+     Atomics.store(this.ctrl, 5, 0);
+     Atomics.store(this.ctrl, 0, 1);
+-    this.opPort.postMessage({type: 'op'});
++    // 10: the worker is awake. It looks at the state once more after it clears this.
++    if (Atomics.load(this.ctrl, 10) === 1) Atomics.notify(this.ctrl, 0);
++    else this.opPort.postMessage({type: 'op'});
++    for (let i = 0; i < 4000 && Atomics.load(this.ctrl, 0) === 1; i += 1);
+     while (Atomics.load(this.ctrl, 0) === 1) {
+       Atomics.wait(this.ctrl, 0, 1, 250);
+     }
+@@ -522,7 +534,7 @@
+     const len = Number(length);
+     if (off < 0 || off >= this.size || len <= 0) return new Uint8Array(0);
+     const actual = Math.min(len, this.size - off);
+-    const out = new Uint8Array(actual);
++    const out = ioBytes(actual);
+     const maxChunk = this.payload.byteLength;
+     let done = 0;
+     while (done < actual) {
+@@ -634,6 +646,179 @@
+   }
+ }
+ 
++const KEEP_MS = 100, KNOWN = 5000;
++const [LOPEN, LCREATE, SYMLINK, MKNOD, GETATTR, SETATTR, MKDIR, UNLINKAT, VERSION, ATTACH, WALK, WRITE, CLUNK] =
++  [12, 14, 16, 18, 24, 26, 72, 76, 100, 104, 110, 118, 120];
++// statfs, readlink, readdir, fsync, lock, getlock, flush, read
++const CHANGES_NOTHING = new Set([8, 22, 40, 50, 52, 54, 108, 116]);
++const text = new TextDecoder();
++
++class PhoneFiles extends Fd {
++  constructor({sab, port}) {
++    super();
++    this.at = new Int32Array(sab, 0, 2); // 0: read up to here, 1: written up to here
++    this.ring = new Uint8Array(sab, 8);
++    this.port = port;
++    this.own = []; // answers made here
++    this.asked = new Map(); // tag -> the message, for what its answer tells
++    this.files = new Map(); // number -> file (its qid's path)
++    this.names = new Map(); // folder/name -> {until, file}
++    this.attributes = new Map(); // file -> {until, answer}
++    this.changes = 0;
++    this.changing = 0; // changes without an answer yet
++  }
++
++  stat() {
++    return new wasi.Filestat(0x200009n, wasi.FILETYPE_REGULAR_FILE, 0n);
++  }
++
++  path_open() {
++    return {ret: wasi.ERRNO_SUCCESS, fd_obj: this};
++  }
++
++  fd_fdstat_get() {
++    const fdstat = new wasi.Fdstat(wasi.FILETYPE_REGULAR_FILE, 0);
++    fdstat.fs_rights_base = 0x1fffffffn;
++    fdstat.fs_rights_inherited = 0n;
++    return {ret: wasi.ERRNO_SUCCESS, fdstat};
++  }
++
++  fd_filestat_get() {
++    return {ret: wasi.ERRNO_SUCCESS, filestat: this.stat()};
++  }
++
++  fd_pwrite(data) {
++    const message = new Uint8Array(data), view = new DataView(message.buffer); // a copy, not in shared memory
++    const kind = message[4], tag = view.getUint16(5, true);
++    const m = {kind, number: message.length < 11 ? -1 : view.getUint32(7, true)};
++    m.file = this.files.get(m.number);
++    const answer = this.answer(m, message, view);
++    if (answer) {
++      answer.set(message.subarray(5, 7), 5);
++      this.own.push(answer);
++    } else {
++      this.asked.set(tag, m);
++    }
++    if (!answer || kind !== GETATTR) this.port.postMessage({message: message.buffer, quiet: !!answer}, [message.buffer]);
++    return {ret: wasi.ERRNO_SUCCESS, nwritten: data.length};
++  }
++
++  // The answer, when it is known. If not, `m` gets what learn needs.
++  answer(m, message, view) {
++    const now = performance.now(), fresh = v => v && now < v.until ? v : undefined;
++    const name = at => m.file + '/' + text.decode(message.subarray(at + 2, at + 2 + view.getUint16(at, true)));
++    switch (m.kind) {
++      case CLUNK:
++        this.files.delete(m.number);
++        return Uint8Array.of(7, 0, 0, 0, CLUNK + 1, 0, 0);
++      case GETATTR:
++        m.changes = this.changes;
++        return fresh(this.attributes.get(m.file))?.answer.slice();
++      case WALK: {
++        m.number = view.getUint32(11, true); // the new one
++        m.names = view.getUint16(15, true);
++        m.changes = this.changes;
++        if (m.file === undefined) this.files.delete(m.number);
++        if (m.names === 0) {
++          if (m.file === undefined) return;
++          this.files.set(m.number, m.file);
++          return Uint8Array.of(9, 0, 0, 0, WALK + 1, 0, 0, 0, 0);
++        }
++        if (m.names > 1 || m.file === undefined) return;
++        m.name = name(17);
++        const found = fresh(this.names.get(m.name)), attributes = found && fresh(this.attributes.get(found.file));
++        if (!attributes) return;
++        this.files.set(m.number, found.file);
++        return Uint8Array.of(22, 0, 0, 0, WALK + 1, 0, 0, 1, 0, ...attributes.answer.subarray(15, 28)); // its qid
++      }
++      case VERSION:
++        this.files.clear();
++        break;
++      case LOPEN:
++        m.quiet = !(view.getUint32(11, true) & 0x200); // not emptied by it
++        break;
++      case LCREATE: case SYMLINK: case MKNOD: case MKDIR: case UNLINKAT:
++        m.name = name(11);
++    }
++    if (m.quiet || CHANGES_NOTHING.has(m.kind)) return;
++    this.changed(m);
++    m.changes = this.changes;
++    m.changed = true;
++    this.changing++;
++  }
++
++  changed(m) {
++    this.changes++;
++    const known = m.file !== undefined && (m.name !== undefined || m.kind === WRITE || m.kind === SETATTR || m.kind === LOPEN);
++    if (!known || this.names.size > KNOWN || this.attributes.size > KNOWN) { // renames too
++      this.names.clear();
++      this.attributes.clear();
++      return;
++    }
++    this.attributes.delete(m.file);
++    if (m.name === undefined) return;
++    this.attributes.delete(this.names.get(m.name)?.file);
++    this.names.delete(m.name);
++  }
++
++  // What an answer of the app tells. Before the one to a walk or a change comes
++  // one to a getattr that the page asked along (tag 0xfffe).
++  learn(answer) {
++    const view = new DataView(answer.buffer, answer.byteOffset), tag = view.getUint16(5, true), kind = answer[4];
++    if (tag === 0xfffe) {
++      this.along = answer;
++      return false;
++    }
++    const along = this.along, m = this.asked.get(tag);
++    this.along = undefined;
++    if (!m) return true;
++    this.asked.delete(tag);
++    let sure = m.changes === this.changes; // no other change meanwhile
++    if (m.changed) {
++      this.changed(m);
++      this.changing--;
++    }
++    sure &&= this.changing === 0; // nor one that may come at any moment
++    if (kind === 7) return true;
++    const until = performance.now() + KEEP_MS, qid = at => String(view.getBigUint64(at + 5, true));
++    let file = m.file, attributes = along;
++    if (m.kind === GETATTR) {
++      file = qid(15);
++      attributes = answer;
++    } else if (m.kind === ATTACH || m.kind === LCREATE) {
++      file = qid(7);
++    } else if (m.kind === WALK) {
++      if (view.getUint16(7, true) !== m.names || m.names === 0) return true;
++      file = qid(9 + 13 * (m.names - 1));
++    }
++    if (m.kind === GETATTR || m.kind === ATTACH || m.kind === LCREATE || m.kind === WALK) this.files.set(m.number, file);
++    if (!sure || !attributes || file === undefined) return true;
++    this.attributes.set(file, {until, answer: attributes});
++    if (m.name !== undefined && (m.kind === WALK || m.kind === LCREATE)) this.names.set(m.name, {until, file});
++    return true;
++  }
++
++  fd_pread(size, wait) {
++    if (this.own.length) return {ret: wasi.ERRNO_SUCCESS, data: this.own.shift()};
++    let data;
++    do data = this.next(size, wait); while (data.length && !this.learn(data));
++    return {ret: wasi.ERRNO_SUCCESS, data};
++  }
++
++  next(size, wait) {
++    const {at, ring} = this, from = Atomics.load(at, 0);
++    if (Atomics.load(at, 1) === from && wait > 0n) Atomics.wait(at, 1, from, Number(wait) / 1000);
++    if (Atomics.load(at, 1) === from) return new Uint8Array(0);
++    const byte = i => ring[(from + i) % ring.length];
++    const length = byte(0) | byte(1) << 8 | byte(2) << 16 | byte(3) << 24;
++    const data = new Uint8Array(Math.min(length, size)), first = Math.min(data.length, ring.length - from);
++    data.set(ring.subarray(from, from + first));
++    data.set(ring.subarray(0, data.length - first), first);
++    Atomics.store(at, 0, (from + length) % ring.length);
++    return data;
++  }
++}
++
+ class ChunkedMemoryInode {
+   constructor(chunks, offsets, totalSize) {
+     this.ino = 0x200002n;
+@@ -660,7 +845,7 @@
+   readRange(offset, length) {
+     if (offset < 0 || offset >= this.size || length <= 0) return new Uint8Array(0);
+     const actual = Math.min(length, this.size - offset);
+-    const out = new Uint8Array(actual);
++    const out = ioBytes(actual);
+     let written = 0;
+     let cursor = offset;
+     while (written < actual) {
+@@ -1090,7 +1275,7 @@
+     onWireProgress(wireTarget || buf.byteLength);
+     return buf;
+   }
+-  const reader = res.body.getReader();
++  const reader = (url.endsWith('.gz') ? res.body.pipeThrough(new DecompressionStream('gzip')) : res.body).getReader();
+   const parts = [];
+   let total = 0;
+   for (;;) {
+@@ -1136,7 +1321,7 @@
+     onWireProgress(wireTarget || buf.byteLength);
+     return {written: buf.byteLength, headersMs, streamMs: Math.round(performance.now() - tFetch0) - headersMs, writeCalls: 1};
+   }
+-  const reader = res.body.getReader();
++  const reader = (url.endsWith('.gz') ? res.body.pipeThrough(new DecompressionStream('gzip')) : res.body).getReader();
+   let rawWritten = 0;
+   let writeCalls = 0;
+   let opfsWriteMs = 0;
+@@ -1973,6 +2158,31 @@
+   return 320;
+ }
+ 
++let jitLib = null;
++async function loadJitLib() {
++  try {
++    const get = async name => {
++      const r = await fetch(name);
++      if (!r.ok) throw new Error(name + ' ' + r.status);
++      return r;
++    };
++    const r = await get('./jit-lib.idx'), reader = r.body.getReader();
++    const index = new SharedArrayBuffer(+r.headers.get('content-length')); // one for all cores
++    for (let at = 0;;) {
++      const {done, value} = await reader.read();
++      if (done) break;
++      new Uint8Array(index).set(value, at);
++      at += value.length;
++    }
++    const head = new Uint32Array(index, 0, 8);
++    if (head[7] !== parseInt(self.WASM_TAG.slice(0, 8), 16)) throw new Error('made for another build');
++    // Not compressed: WebKit compiles it while it comes only straight from the app.
++    jitLib = {index, count: head[2], module: await WebAssembly.compileStreaming(get('./jit-lib.wasm'))};
++  } catch (err) {
++    console.warn('no code library:', err.message);
++  }
++}
++
+ async function preSpawnCpuWorkers(wasmModule, memory, smpCount, jitEnabled, jitStats) {
+   const mailboxSab = new SharedArrayBuffer(64 * 16);
+   const mailbox = new Int32Array(mailboxSab);
+@@ -1999,6 +2209,7 @@
+         worker.postMessage({
+           type: 'init',
+           module: wasmModule,
++          jitLib,
+           memory,
+           cpuIndex,
+           mailboxSab,
+@@ -2024,7 +2235,7 @@
+       : [65536, 49152, 32768, 16384, 8192];
+   for (const cap of caps) {
+     try {
+-      const memory = new WebAssembly.Memory({initial: 512, maximum: cap, shared: true});
++      const memory = new WebAssembly.Memory({initial: cap, maximum: cap, shared: true});
+       const grantedWasmMiB = Math.floor((cap * 64) / 1024);
+       return {memory, grantedWasmMiB};
+     } catch (_) {}
+@@ -2041,12 +2252,12 @@
+   const contentType = (res.headers.get('content-type') || '').toLowerCase();
+   if (typeof WebAssembly.compileStreaming === 'function' && contentType.includes('application/wasm')) {
+     const wasmModule = await WebAssembly.compileStreaming(res);
+-    const wasmTag = etag || `${cl}:${lm}` || 'streaming';
++    const wasmTag = self.WASM_TAG;
+     return {wasmModule, wasmTag};
+   }
+   const buf = await res.arrayBuffer();
+   const wasmModule = await WebAssembly.compile(buf);
+-  const wasmTag = etag || String(buf.byteLength);
++  const wasmTag = self.WASM_TAG;
+   return {wasmModule, wasmTag};
+ }
+ 
+@@ -2088,6 +2299,7 @@
+     configPrefetch,
+   ]);
+ 
++  if (message.jitEnabled !== false) await loadJitLib();
+   const moduleImports = WebAssembly.Module.imports(wasmModule);
+   const importsMemory = moduleImports.some(
+     i => i.module === 'env' && i.name === 'memory' && i.kind === 'memory',
+@@ -2117,7 +2329,7 @@
+   const jitStats = env.some(e => e.startsWith('TINYARM_JIT_STATS='));
+   const guestRamMiB = message.isIOS
+     ? resolveIOSGuestRamMiB(grantedWasmMiB)
+-    : resolveDesktopGuestRamMiB(grantedWasmMiB);
++    : message.guestRamMiB && grantedWasmMiB * 16 >= (message.maxMemoryPages | 0) ? message.guestRamMiB : resolveDesktopGuestRamMiB(grantedWasmMiB);
+   const effectiveGuestRamMiB = guestRamMiB || Number(message.manifest?.vmMemoryMb || 512);
+   const dataDiskSizeBytes = dataDiskInode ? dataDiskInode.size : 0;
+   const currentDiskGen = readDiskWriteGen();
+@@ -2132,6 +2344,7 @@
+     enableNet: !!message.enableNet,
+     hasWorkspace: !!wsSync,
+     mac: message.mac || '',
++    phoneFiles: !!message.phoneFiles,
+     wasmTag,
+   };
+ 
+@@ -2150,6 +2363,8 @@
+       snapMeta.hasWorkspace === snapshotMetaTemplate.hasWorkspace &&
+       snapMeta.mac === snapshotMetaTemplate.mac &&
+       snapMeta.wasmTag === snapshotMetaTemplate.wasmTag &&
++      !!snapMeta.phoneFiles === snapshotMetaTemplate.phoneFiles &&
++      (!message.phoneFiles || message.phoneFiles.kept) &&
+       snapMeta.diskWriteGen === currentDiskGen,
+   );
+ 
+@@ -2211,6 +2426,7 @@
+     if (dataDiskInode) {
+       packContents.set('data.img', dataDiskInode);
+     }
++    if (message.phoneFiles) packContents.set('remote-9p', new PhoneFiles(message.phoneFiles));
+ 
+     const rootContents = new Map();
+     rootContents.set('pack', new Directory(packContents));
+@@ -2268,7 +2484,7 @@
+       mailbox = spawned.mailbox;
+ 
+       if (typeof TinyArmJitHost === 'function') {
+-        jitHost = new TinyArmJitHost({memory: activeMemory, cpuIndex: 0, enabled: jitEnabled});
++        jitHost = new TinyArmJitHost({memory: activeMemory, cpuIndex: 0, lib: jitLib, mailbox, enabled: jitEnabled});
+       }
+ 
+       importObj.tinyarm_host = {
+@@ -2292,6 +2508,7 @@
+         : `Booting ${message.manifest?.label || 'Linux'} (${smpCount}c${jitEnabled ? ', JIT' : ''})...`,
+     );
+     const tInst0 = performance.now();
++    if (jitHost) jitHost.collectWhenAsked(importObj.wasi_snapshot_preview1, 0);
+     const wasmInstance = await WebAssembly.instantiate(wasmModule, importObj);
+     const instantiateMs = Math.round(performance.now() - tInst0);
+     if (jitHost) {
+--- a/webapp/public/tinyarm/microterm-cpu-worker.js
++++ b/webapp/public/tinyarm/microterm-cpu-worker.js
+@@ -1,3 +1,5 @@
++// Modified for the Minis iPhone provider (2026-12-26). Derived from xlab/MicroTerm. See licenses/NOTICE.md.
++if (typeof SharedArrayBuffer === 'undefined') { try { self.SharedArrayBuffer = new WebAssembly.Memory({initial: 0, maximum: 0, shared: true}).buffer.constructor; } catch (e) {} }
+ /* global TinyArmJitHost */
+ /* Secondary CPU Web Worker for TinyARM multi-core WASM SMP.
+  *
+@@ -186,14 +188,14 @@
+   const msg = event.data || {};
+   if (msg.type !== 'init') return;
+ 
+-  const { module: wasmModule, memory, cpuIndex, mailboxSab, jitEnabled, jitStats, bootTimeOriginMs } = msg;
++  const { jitLib, module: wasmModule, memory, cpuIndex, mailboxSab, jitEnabled, jitStats, bootTimeOriginMs } = msg;
+   const mailbox = new Int32Array(mailboxSab);
+   const slot = cpuIndex * 4;
+ 
+   try {
+     let jitHost = null;
+     if (typeof TinyArmJitHost === 'function') {
+-      jitHost = new TinyArmJitHost({ memory, cpuIndex, enabled: jitEnabled !== false });
++      jitHost = new TinyArmJitHost({ memory, cpuIndex, lib: jitLib, mailbox, enabled: jitEnabled !== false });
+     }
+ 
+     const tinyarmHost = {
+@@ -210,6 +212,7 @@
+       bootTimeOriginMs,
+     );
+ 
++    if (jitHost) jitHost.collectWhenAsked(wasiImport, performance.timeOrigin - bootTimeOriginMs || 0);
+     const instance = await WebAssembly.instantiate(wasmModule, {
+       env: { memory },
+       wasi_snapshot_preview1: wasiImport,
+--- a/webapp/public/tinyarm/opfs-disk-worker.js
++++ b/webapp/public/tinyarm/opfs-disk-worker.js
+@@ -1,3 +1,5 @@
++// Modified for the Minis iPhone provider (2026-12-26). Derived from xlab/MicroTerm. See licenses/NOTICE.md.
++if (typeof SharedArrayBuffer === 'undefined') { try { self.SharedArrayBuffer = new WebAssembly.Memory({initial: 0, maximum: 0, shared: true}).buffer.constructor; } catch (e) {} }
+ /* Microterm Lazy 8 MiB Extent OPFS Sparse Block Disk Worker (drive1 /dev/vdb)
+  *
+  * Uses lazy 8 MiB OPFS extent files (e0, e1, ...) via FileSystemSyncAccessHandle:
+@@ -98,6 +100,15 @@
+   throw lastErr;
+ }
+ 
++function closeOldestHandle() {
++  const [key, oldest] = openHandles.entries().next().value;
++  openHandles.delete(key);
++  try {
++    if (oldest.dirty) oldest.handle.flush();
++    oldest.handle.close();
++  } catch (_) {}
++}
++
+ async function openExtent(extIdx, create) {
+   const cached = openHandles.get(extIdx);
+   if (cached) {
+@@ -106,19 +117,20 @@
+     return cached;
+   }
+ 
+-  while (openHandles.size >= maxOpenHandles) {
+-    const oldestKey = openHandles.keys().next().value;
+-    const oldest = openHandles.get(oldestKey);
+-    openHandles.delete(oldestKey);
+-    try {
+-      if (oldest.dirty) oldest.handle.flush();
+-      oldest.handle.close();
+-    } catch (_) {}
+-  }
++  while (openHandles.size >= maxOpenHandles) closeOldestHandle();
+ 
+   const name = `e${extIdx}`;
+   const fh = await diskDir.getFileHandle(name, {create});
+-  const handle = await createSyncAccessHandleWithRetry(fh);
++  let handle;
++  while (!handle) {
++    try {
++      handle = await createSyncAccessHandleWithRetry(fh);
++    } catch (err) {
++      if (openHandles.size < 8) throw err;
++      maxOpenHandles = Math.max(8, openHandles.size >> 1);
++      while (openHandles.size >= maxOpenHandles) closeOldestHandle();
++    }
++  }
+   const entry = {handle, dirty: false};
+   openHandles.set(extIdx, entry);
+   if (create) existingExtents.add(extIdx);
+@@ -295,6 +307,51 @@
+   return pos;
+ }
+ 
++const CTRL_AWAKE = 10;
++const STAY_MS = 2; // after the last access
++const TURN_MS = 50; // then other messages and timers have their turn
++const LOOK_MS = 10; // how often it looks by itself
++const LOOK_FOR_MS = 5000; // after the last access
++let usedAt = 0;
++let looking = null;
++
++function keepLooking() {
++  usedAt = performance.now();
++  looking ??= setInterval(() => {
++    if (Atomics.load(ctrl, CTRL_STATE) === 1) {
++      opChain = opChain.then(() => servePendingOps());
++    } else if (performance.now() - usedAt > LOOK_FOR_MS) {
++      clearInterval(looking);
++      looking = null;
++    }
++  }, LOOK_MS);
++}
++
++async function servePendingOps() {
++  if (!ctrl || !payload || !diskDir || Atomics.load(ctrl, CTRL_STATE) !== 1) return;
++  await handlePendingOp();
++  const start = performance.now();
++  let last = start;
++  Atomics.store(ctrl, CTRL_AWAKE, 1);
++  for (;;) {
++    let state = Atomics.load(ctrl, CTRL_STATE);
++    for (let i = 0; i < 4000 && state !== 1; i += 1) state = Atomics.load(ctrl, CTRL_STATE);
++    if (state !== 1) {
++      const left = last + STAY_MS - performance.now();
++      if (left <= 0) break;
++      Atomics.wait(ctrl, CTRL_STATE, state, left);
++      continue;
++    }
++    await handlePendingOp();
++    last = performance.now();
++    if (last - start > TURN_MS) break;
++  }
++  keepLooking();
++  Atomics.store(ctrl, CTRL_AWAKE, 0);
++  // An access that began while this was still set sent no message.
++  await handlePendingOp();
++}
++
+ async function handlePendingOp() {
+   if (!ctrl || !payload || !diskDir) return;
+   if (Atomics.load(ctrl, CTRL_STATE) !== 1) return;
+@@ -342,7 +399,16 @@
+ 
+ async function writeMeta(sizeBytes) {
+   const fh = await diskDir.getFileHandle('meta.json', {create: true});
+-  const handle = await createSyncAccessHandleWithRetry(fh);
++  let handle;
++  while (!handle) {
++    try {
++      handle = await createSyncAccessHandleWithRetry(fh);
++    } catch (err) {
++      if (openHandles.size < 8) throw err;
++      maxOpenHandles = Math.max(8, openHandles.size >> 1);
++      while (openHandles.size >= maxOpenHandles) closeOldestHandle();
++    }
++  }
+   try {
+     const bytes = new TextEncoder().encode(
+       JSON.stringify({
+@@ -365,7 +431,7 @@
+ async function initDisk(msg) {
+   ctrl = new Int32Array(msg.ctrlSab);
+   payload = new Uint8Array(msg.payloadSab);
+-  maxOpenHandles = msg.isIOS ? 8 : 32;
++  maxOpenHandles = 256;
+   diskPackId = String(msg.packId || 'default');
+ 
+   const root = await self.navigator.storage.getDirectory();
+@@ -471,7 +537,7 @@
+   if (msg.type === 'init') {
+     if (msg.opPort) {
+       msg.opPort.onmessage = () => {
+-        opChain = opChain.then(() => handlePendingOp());
++        opChain = opChain.then(() => servePendingOps());
+       };
+       msg.opPort.start();
+     }
+@@ -515,3 +581,10 @@
+       });
+   }
+ };
++
++let collectedAt = 0;
++new BroadcastChannel('collect').onmessage = () => {
++  if (performance.now() - collectedAt < 1000) return;
++  collectedAt = performance.now();
++  try { new ArrayBuffer(128 << 20, { maxByteLength: 128 << 20 }).transferToFixedLength(0); } catch (_) {}
++};

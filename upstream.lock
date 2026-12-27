@@ -1,0 +1,22 @@
+{
+  "microterm": {
+    "url": "https://trylle.com/xlab/microterm.git",
+    "commit": "50dbd867c0a890b60872ab14c35211cfe0297367",
+    "web": "webapp/public/tinyarm",
+    "files": [
+      "microterm-worker.js",
+      "microterm-cpu-worker.js",
+      "opfs-disk-worker.js"
+    ]
+  },
+  "tinyarm": {
+    "url": "https://trylle.com/xlab/tinyarm.git",
+    "commit": "3a686c7bf24facc2fe572c71d1acc54e770bb209",
+    "web": "web",
+    "files": [
+      "tinyarm-jit.js",
+      "browser_wasi_shim/index.js",
+      "browser_wasi_shim/wasi_defs.js"
+    ]
+  }
+}

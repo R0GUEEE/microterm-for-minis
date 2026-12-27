@@ -1,0 +1,471 @@
+<!doctype html><meta charset="utf-8"><script>
+// The page the machine runs in. The emulator and its disk are workers; this
+// passes bytes between them and the provider (provider.js).
+const enc = new TextEncoder(), dec = new TextDecoder();
+const sleep = ms => new Promise(ok => setTimeout(ok, ms));
+const b64 = u8 => u8.toBase64 ? u8.toBase64() : btoa(Array.from(u8, c => String.fromCharCode(c)).join(''));
+const un64 = s => Uint8Array.fromBase64 ? Uint8Array.fromBase64(s) : Uint8Array.from(atob(s), c => c.charCodeAt(0));
+function join(list) { const r = new Uint8Array(list.reduce((n, u) => n + u.length, 0)); let at = 0; for (const u of list) { r.set(u, at); at += u.length; } return r; }
+
+// ---- the emulator's console pipe: lines "\x1eMTMUX1|kind|channel|payload"
+const RING = 1 << 20, PORT = 64;
+let vm = null, ring, ringCtl, consoleTail = '', saved = null, stopped = null;
+const events = { up: null, mode: null };
+const once = name => new Promise(ok => { events[name] = ok; });
+
+function feed(line) {
+  const p = enc.encode('\x1eMTMUX1|' + line + '\n');
+  let w = Atomics.load(ringCtl, 1);
+  for (const b of p) { ring[w] = b; w = (w + 1) % ring.length; }
+  Atomics.store(ringCtl, 1, w);
+  Atomics.notify(ringCtl, 1);
+}
+// Straight into the ring, without strings: one put together byte by byte leaves 32
+// bytes of garbage for each of them, 320 MB for a download of 10 MB.
+const PORT_HEAD = enc.encode('\x1eMTMUX1|I|' + PORT + '|'), DIGITS = enc.encode('0123456789abcdef');
+function toPort(u8) {
+  const last = ring.length - 1; // its length is a power of two
+  for (let i = 0; i < u8.length; i += 16384) {
+    let w = Atomics.load(ringCtl, 1);
+    for (let k = 0; k < PORT_HEAD.length; k++, w = (w + 1) & last) ring[w] = PORT_HEAD[k];
+    for (let k = i; k < u8.length && k < i + 16384; k++) {
+      ring[w] = DIGITS[u8[k] >> 4];
+      ring[(w + 1) & last] = DIGITS[u8[k] & 15];
+      w = (w + 2) & last;
+    }
+    ring[w] = 10;
+    Atomics.store(ringCtl, 1, (w + 1) & last);
+    Atomics.notify(ringCtl, 1);
+  }
+}
+const nibble = c => c < 58 ? c - 48 : (c | 32) - 87;
+let lineParts = [];
+function fromVM(u8) {
+  let from = 0;
+  for (;;) {
+    const nl = u8.indexOf(10, from);
+    if (nl < 0) { if (from < u8.length) lineParts.push(u8.subarray(from)); return; }
+    lineParts.push(u8.subarray(from, nl));
+    from = nl + 1;
+    let line = lineParts[0];
+    if (lineParts.length > 1) {
+      line = new Uint8Array(lineParts.reduce((n, p) => n + p.length, 0));
+      let at = 0;
+      for (const p of lineParts) { line.set(p, at); at += p.length; }
+    }
+    lineParts = [];
+    onLine(line);
+  }
+}
+const HEAD = enc.encode('\x1eMTMUX1|D|');
+function onLine(l) {
+  if (l.length < HEAD.length || HEAD.some((b, i) => l[i] !== b)) return;
+  let i = HEAD.length, ch = 0;
+  while (l[i] !== 124) ch = ch * 10 + l[i++] - 48;
+  i++;
+  const n = (l.length - i) >> 1, out = new Uint8Array(n);
+  for (let k = 0; k < n; k++, i += 2) out[k] = nibble(l[i]) << 4 | nibble(l[i + 1]);
+  if (ch === PORT) return fromPort(out);
+  const text = dec.decode(out);
+  if (ch === 1) { if (text.includes('minis-agent up') && events.up) events.up(); } else consoleTail = (consoleTail + text).slice(-3000);
+}
+
+// ---- streams
+const OPEN = 1, DATA = 2, ERR = 3, EOF = 4, CLOSE = 5, ACK = 6, RESET = 7, HELLO = 8, SIZE = 9, WINDOW = 256 << 10;
+const PIPE = 128 << 10; // the emulator keeps no more than 256 KB for the machine to read
+let streams = new Map(), nextId = 1, pipeRoom = PIPE, sendQueue = [], hello = null, buf = new Uint8Array(0);
+
+function pump() {
+  while (sendQueue.length && pipeRoom > 0) { const f = sendQueue.shift(); pipeRoom -= f.length; toPort(f); }
+}
+function frame(type, id, payload = new Uint8Array(0)) {
+  const f = new Uint8Array(9 + payload.length), v = new DataView(f.buffer);
+  v.setUint8(0, type); v.setUint32(1, id, true); v.setUint32(5, payload.length, true);
+  f.set(payload, 9);
+  sendQueue.push(f);
+  pump();
+}
+function ack(id, n) { const p = new Uint8Array(4); new DataView(p.buffer).setUint32(0, n, true); frame(ACK, id, p); }
+function fromPort(u8) {
+  if (buf.length) { const b = new Uint8Array(buf.length + u8.length); b.set(buf); b.set(u8, buf.length); buf = b; } else buf = u8;
+  let at = 0;
+  while (buf.length - at >= 9) {
+    const v = new DataView(buf.buffer, buf.byteOffset + at), n = v.getUint32(5, true);
+    if (buf.length - at < 9 + n) break;
+    onFrame(v.getUint8(0), v.getUint32(1, true), buf.slice(at + 9, at + 9 + n));
+    at += 9 + n;
+  }
+  buf = buf.slice(at);
+}
+function onFrame(type, id, p) {
+  if (type === HELLO) { if (hello) hello(JSON.parse(dec.decode(p))); return; }
+  if (type === OPEN) return phoneStream(id);
+  if (type === ACK && id === 0) { pipeRoom += new DataView(p.buffer).getUint32(0, true); return pump(); }
+  const s = streams.get(id);
+  if (!s) return;
+  if (type === ACK) { s.room += new DataView(p.buffer).getUint32(0, true); s.wake.splice(0).forEach(f => f()); }
+  else if (type === CLOSE) { streams.delete(id); s.gone = true; s.wake.splice(0).forEach(f => f()); s.on(CLOSE, p); }
+  else s.on(type, p);
+}
+function stream(id, on) { const s = { id, on, room: WINDOW, wake: [], gone: false }; streams.set(id, s); return s; }
+// One after another to the provider, which answers when it has room.
+function poster(channel, s) {
+  let last = Promise.resolve();
+  return (value, size) => {
+    last = last.then(async () => {
+      for (let i = 0; !await minis.post(channel, value) && i < 400; i++) await sleep(25); // it listens in a moment
+      if (size && !s.gone) ack(s.id, size);
+    });
+    return last;
+  };
+}
+
+// The machine connects to the phone's entry: the provider does it.
+function phoneStream(id) {
+  const s = stream(id, (type, p) => {
+    if (type === DATA) post({ d: b64(p) }, p.length);
+    else if (type === EOF) post({ end: true });
+    else if (type === CLOSE) post({ close: true });
+  });
+  const post = poster('p' + id, s);
+  minis.post('phone', id);
+}
+async function send(s, u8) {
+  for (let i = 0; i < u8.length;) {
+    while (s.room <= 0 && !s.gone) await new Promise(ok => s.wake.push(ok));
+    if (s.gone) return false;
+    const n = Math.min(u8.length - i, s.room, 16384);
+    s.room -= n;
+    frame(DATA, s.id, u8.subarray(i, i + n));
+    i += n;
+  }
+  return true;
+}
+async function fromPhone({ s: id, d, end, close }) {
+  const s = streams.get(id);
+  if (!s) return false;
+  if (d && !await send(s, un64(d))) return false;
+  if (end) frame(EOF, id);
+  if (close) { frame(CLOSE, id); streams.delete(id); s.gone = true; }
+  return true;
+}
+
+// ---- the phone's folders: the machine's kernel mounts them itself (9P). The
+// emulator gives us each message, the app answers it, and the answer goes back
+// through shared memory, whenever it is ready.
+const FILES = 4 << 20, EIO = 5;
+const FILE_CHANGES = new Set([14, 16, 18, 26, 72, 76, 118]); // create, symlink, mknod, setattr, mkdir, unlink, write
+let filesOn = false, filesAt, filesRing, answers = [], quietFiles = [], allowed = new Map();
+function p9(kind, tag, numbers) { // a message of 32-bit numbers
+  const u = new Uint8Array(7 + 4 * numbers.length), v = new DataView(u.buffer);
+  v.setUint32(0, u.length, true); u[4] = kind; v.setUint16(5, tag, true);
+  numbers.forEach((n, i) => v.setUint32(7 + 4 * i, n, true));
+  return u;
+}
+function parts(u8) { // several messages in a row
+  const r = [], v = new DataView(u8.buffer, u8.byteOffset);
+  for (let at = 0; at < u8.length; at += r.at(-1).length) r.push(u8.subarray(at, at + v.getUint32(at, true)));
+  return r;
+}
+function sendQuiet() {
+  if (quietFiles.length) minis.files.message(b64(join(quietFiles.splice(0)))).catch(() => {});
+}
+async function openFiles(state) {
+  if (!minis.files) return null; // an older app
+  try { await minis.files.open(state); } catch (e) { console.warn('phone folders:', e.message); return null; }
+  const sab = new SharedArrayBuffer(8 + FILES), link = new MessageChannel();
+  filesAt = new Int32Array(sab, 0, 2); filesRing = new Uint8Array(sab, 8);
+  // `quiet`: the worker has answered it itself. Those go with the next message.
+  link.port1.onmessage = async ({ data: { message, quiet } }) => {
+    const u8 = new Uint8Array(message), v = new DataView(message);
+    if (quiet) {
+      if (quietFiles.push(u8) === 1) setTimeout(sendQuiet, 5);
+      return;
+    }
+    const before = quietFiles.splice(0), list = [...before, u8];
+    // The machine asks for the attributes of every name it looks up, and again
+    // after a change: ask along.
+    const walk = u8[4] === 110;
+    if (walk ? u8.length > 17 : FILE_CHANGES.has(u8[4])) list.push(p9(24, 0xfffe, [v.getUint32(walk ? 11 : 7, true), 0x7ff, 0]));
+    let answer;
+    try {
+      const r = parts(un64(await minis.files.message(b64(join(list))))).slice(before.length);
+      answer = r[1] && r[1][4] === 25 ? join([r[1], r[0]]) : r[0];
+    } catch (e) { answer = p9(7, v.getUint16(5, true), [EIO]); }
+    answers.push(answer);
+    if (answers.length === 1) deliver();
+  };
+  filesOn = true;
+  return { sab, port: link.port2, kept: !!state };
+}
+function deliver() {
+  while (answers.length) {
+    const u8 = answers[0], w = Atomics.load(filesAt, 1), used = (w - Atomics.load(filesAt, 0) + FILES) % FILES;
+    if (used + u8.length >= FILES) return setTimeout(deliver, 1);
+    const first = Math.min(u8.length, FILES - w);
+    filesRing.set(u8.subarray(0, first), w);
+    filesRing.set(u8.subarray(first), 0);
+    Atomics.store(filesAt, 1, (w + u8.length) % FILES);
+    Atomics.notify(filesAt, 1);
+    answers.shift();
+  }
+}
+// Opens a chat's folders to the machine: its token does.
+function allowFiles(token) {
+  if (!filesOn || !token) return false;
+  if (!allowed.has(token)) {
+    const p = minis.files.allow(token).then(() => true, e => { console.warn('phone folders:', e.message); allowed.delete(token); return false; });
+    allowed.set(token, p);
+  }
+  return allowed.get(token);
+}
+
+// ---- commands
+const jobs = new Map();
+async function run({ id, request }) {
+  const no = nextId; nextId += 2;
+  let exit = null;
+  const s = stream(no, (type, p) => {
+    if (type === DATA) post({ o: b64(p) }, p.length);
+    else if (type === ERR) post({ e: b64(p) }, p.length);
+    else if (type === EOF) exit = JSON.parse(dec.decode(p)).exit;
+    else if (type === CLOSE) { jobs.delete(id); post(exit === null ? { failed: dec.decode(p) || 'the machine stopped' } : { x: exit }); }
+  });
+  const post = poster(id, s);
+  jobs.set(id, s);
+  commands = request.commands || []; // the agent keeps the phone's commands of the last request
+  const direct = await allowFiles(request.filesToken);
+  if (s.gone) return; // stopped meanwhile
+  frame(OPEN, no, enc.encode(JSON.stringify({ k: 'exec', time: Date.now(), ...request, direct })));
+}
+// A terminal: `d` is what was typed, base64. false: it is over.
+async function input({ id, d }) { const s = jobs.get(id); return s ? send(s, un64(d)) : false; }
+function resize({ id, cols, rows }) {
+  const s = jobs.get(id), p = new Uint8Array(4), v = new DataView(p.buffer);
+  v.setUint16(0, cols, true); v.setUint16(2, rows, true);
+  if (s) frame(SIZE, s.id, p);
+}
+function stop(id) {
+  const s = jobs.get(id);
+  if (s) { frame(CLOSE, s.id, enc.encode('stopped')); streams.delete(s.id); s.gone = true; jobs.delete(id); }
+}
+
+// ---- how busy the machine is
+let ticks = null, figures = null, asked = 0, commands = [];
+function stats() {
+  if (!jobs.size) return null; // not while it starts or is being saved
+  const since = performance.now() - asked;
+  if (figures && since < 1000) return figures; // two views may ask
+  if (since > 10000) ticks = null;
+  asked = performance.now();
+  const first = ticks ? '' : 'head -n 1 /proc/stat; sleep 0.3; ';
+  return figures = new Promise((ok, no) => {
+    const num = nextId; nextId += 2;
+    let text = '';
+    const s = stream(num, (type, p) => {
+      if (type === DATA) { text += dec.decode(p); ack(s.id, p.length); }
+      else if (type === CLOSE) { try { ok(readStats(text)); } catch (e) { no(e); } }
+    });
+    frame(OPEN, num, enc.encode(JSON.stringify({ k: 'exec', time: Date.now(), chat: 'stats', env: {}, commands, command: first + 'head -n 1 /proc/stat; cat /proc/meminfo; stat -f -c "disk %S %b %f" /' })));
+  });
+}
+function readStats(text) {
+  const kb = k => 1024 * new RegExp('^' + k + ': +([0-9]+)', 'm').exec(text)[1];
+  // user nice system idle iowait irq softirq steal (guest is part of user)
+  let was;
+  for (const [, line] of text.matchAll(/^cpu +(.*)$/mg)) {
+    const cpu = line.split(' ').map(Number);
+    was = ticks;
+    ticks = { all: cpu.slice(0, 8).reduce((a, b) => a + b, 0), idle: cpu[3] + cpu[4] };
+  }
+  const [size, blocks, free] = /^disk (.*)$/m.exec(text)[1].split(' ').map(Number), total = kb('MemTotal');
+  return {
+    cpu: was && ticks.all > was.all ? 100 * (1 - (ticks.idle - was.idle) / (ticks.all - was.all)) : undefined,
+    memoryUsed: total - kb('MemAvailable'), memoryTotal: total, diskUsed: size * (blocks - free), diskTotal: size * blocks
+  };
+}
+
+// ---- the machine
+async function greet(ms) {
+  const until = performance.now() + ms;
+  while (performance.now() < until) {
+    const answer = new Promise(ok => { hello = ok; });
+    sendQueue = []; pipeRoom = PIPE; buf = new Uint8Array(0);
+    frame(RESET, 0, enc.encode(JSON.stringify({ time: Date.now() })));
+    const h = await Promise.race([answer, sleep(1500)]);
+    if (h) { hello = null; pipeRoom = PIPE; return h; }
+  }
+  return null;
+}
+
+// A new disk has no system: the root file system goes to the machine, which
+// unpacks it.
+async function installSystem(repositories, noSystem) {
+  if (noSystem) throw new Error(noSystem);
+  const r = await fetch('system.tar.gz');
+  if (!r.ok) {
+    const why = await r.text();
+    throw new Error('the system could not be downloaded: ' + r.status + (/</.test(why) ? '' : ' ' + why.slice(0, 300)));
+  }
+  const no = nextId; nextId += 2;
+  let done;
+  const over = new Promise((ok, no) => { done = { ok, no }; });
+  over.catch(() => {});
+  let exit = null;
+  const s = stream(no, (type, p) => {
+    if (type === EOF) exit = 0;
+    else if (type === CLOSE) exit === 0 ? done.ok() : done.no(new Error(dec.decode(p) || 'the machine stopped'));
+  });
+  frame(OPEN, no, enc.encode(JSON.stringify({ k: 'system', time: Date.now(), repositories })));
+  // No more bytes than were checked: the answer ends with an error when the sum is wrong.
+  const all = new Uint8Array(await r.arrayBuffer());
+  if (await send(s, all)) frame(EOF, no);
+  await over;
+  return all.length;
+}
+
+// The emulator's cores ask for this. These buffers can grow, which makes them new
+// memory that nobody writes to: older WebKit may fill a plain one with zeros.
+let collectedAt = 0;
+new BroadcastChannel('collect').onmessage = () => {
+  if (performance.now() - collectedAt < 1000) return;
+  collectedAt = performance.now();
+  try { for (let i = 0; i < 32; i++) new ArrayBuffer(128 << 20, { maxByteLength: 128 << 20 }).transferToFixedLength(0); } catch {}
+};
+
+// A function whose last act is a call it does not come back from, which the
+// emulator is made of: Safari has it since iOS 18.2.
+const TAIL_CALL = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 6, 1, 4, 0, 18, 0, 11]);
+// Whether this start goes on from a saved machine.
+const resumes = !!localStorage.getItem('files') && !localStorage.getItem('starting');
+
+// A command of our own, without output.
+function quietly(command) {
+  return new Promise(ok => {
+    const no = nextId; nextId += 2;
+    const s = stream(no, (type, p) => {
+      if (type === DATA || type === ERR) ack(s.id, p.length);
+      else if (type === CLOSE) ok();
+    });
+    frame(OPEN, no, enc.encode(JSON.stringify({ k: 'exec', time: Date.now(), plain: true, chat: 'setup', env: {}, command })));
+  });
+}
+
+// A file the emulator is made of, from the first place that gives it: one that has
+// nothing more to say for a while is left. The app keeps the file, and gives that to
+// whoever asks for it from now on.
+async function bringFile(name, places) {
+  const why = [];
+  for (let i = 0; i < places; i++) {
+    const silence = new AbortController();
+    let timer;
+    const heard = () => { clearTimeout(timer); timer = setTimeout(() => silence.abort(), i < places - 1 ? 15000 : 60000); };
+    try {
+      heard();
+      const r = await fetch((i ? 'place' + i + '/' : '') + name, { signal: silence.signal });
+      if (r.ok) {
+        for (const reader = r.body.getReader(); !(await reader.read()).done;) heard();
+        return;
+      }
+      why.push(r.status);
+    } catch (e) { why.push(e.message); } finally { clearTimeout(timer); }
+  }
+  throw new Error('the emulator files could not be downloaded: ' + name + ': ' + why.join(', '));
+}
+async function bringFiles(names, places) {
+  const left = names.slice();
+  await Promise.all([1, 2, 3, 4].map(async () => { while (left.length) await bringFile(left.shift(), places); }));
+}
+
+async function boot({ manifest, cores, memoryMB, diskMB, repositories, noSystem, bring, places, jit, os }) {
+  const t0 = performance.now(), notes = [];
+  if (!WebAssembly.validate(TAIL_CALL)) throw new Error('this computer needs iOS 18.2 or later' + (os ? ' (this is ' + os + ')' : ''));
+  if (!self.crossOriginIsolated) throw new Error('the page is not isolated: no shared memory');
+  if (navigator.storage.persist) await navigator.storage.persist().catch(() => {});
+  await bringFiles(bring || [], places || 1);
+  const diskCtl = new SharedArrayBuffer(64), diskData = new SharedArrayBuffer(2 << 20), link = new MessageChannel();
+  const disk = new Worker('opfs-disk-worker.js');
+  const ready = await new Promise((ok, no) => {
+    disk.onerror = e => no(new Error('disk worker: ' + e.message));
+    disk.onmessage = e => e.data.type === 'ready' ? ok(e.data) : e.data.type === 'error' && no(new Error('disk: ' + e.data.error));
+    disk.postMessage({ type: 'init', packId: manifest.id, targetBytes: diskMB * 1048576, isIOS: true, ctrlSab: diskCtl, payloadSab: diskData,
+      templateUrl: new URL('microterm-ext4-template.mtsparse.gz', location.href).href, opPort: link.port1 }, [link.port1]);
+  });
+  disk.onmessage = e => { if (e.data.type === 'io-error') { notes.push('disk ' + e.data.op + ' at ' + e.data.offset + ': ' + e.data.error); console.error(notes.at(-1)); } };
+
+  const input = new SharedArrayBuffer(8 + RING);
+  ringCtl = new Int32Array(input, 0, 2); ring = new Uint8Array(input, 8);
+  const up = once('up'), mode = once('mode');
+  let failed;
+  const dead = new Promise((_, no) => { failed = no; });
+  dead.catch(() => {});
+  vm = new Worker('microterm-worker.js');
+  vm.onerror = e => failed(new Error('emulator: ' + e.message));
+  vm.onmessage = ({ data: m }) => {
+    if (m.type === 'stdout') fromVM(new Uint8Array(m.buffer));
+    else if (m.type === 'stderr') notes.push(dec.decode(new Uint8Array(m.buffer)).slice(0, 300));
+    else if (m.type === 'vm-boot-mode') events.mode(m);
+    else if (m.type === 'snapshot-saved') { if (saved) saved(m); }
+    else if (m.type === 'worker-debug' && m.level !== 'info') notes.push(m.event + ' ' + JSON.stringify(m.details).slice(0, 300));
+    else if (m.type === 'status' && (m.status === 'error' || m.status === 'exit')) {
+      stopped = m.detail || m.status;
+      failed(new Error(stopped + '\n' + notes.slice(-5).join('\n') + '\n' + consoleTail.slice(-600)));
+      for (const [id, s] of streams) { streams.delete(id); s.gone = true; s.on(CLOSE, enc.encode('the machine stopped')); }
+    }
+  };
+  // A saved machine that ends the page while it is brought back (iOS does that when
+  // it takes too much memory) would do so at every start: this one is without it.
+  if (localStorage.getItem('starting')) {
+    localStorage.removeItem('files');
+    await navigator.storage.getDirectory().then(d => d.removeEntry('microterm-snapshots', { recursive: true }))
+      .then(() => notes.push('the saved machine did not come back: started anew'), () => {}); // there may be none
+  }
+  localStorage.setItem('starting', '1');
+  const kept = localStorage.getItem('files');
+  localStorage.removeItem('files'); // of the saved machine, for this start only
+  const phoneFiles = await openFiles(kept || '');
+  // The emulator's one memory has the machine's in it and up to 512 MB for its own
+  // use (it takes 170 MB with 4 cores, 300 MB with 8). Not said to be iOS, or the machine would get 384 MB.
+  vm.postMessage({
+    type: 'boot', wasmUrl: 'tinyarm.wasm', packBaseUrl: new URL('.', location.href).href, manifest, env: [], enableNet: false, jitEnabled: jit !== false, isIOS: false, guestRamMiB: memoryMB, maxMemoryPages: (memoryMB + 512) * 16,
+    args: ['-config', '/pack/config', '-console-channel', '1', ...(cores > 1 ? ['-smp', String(cores)] : [])], stdinBuffer: input,
+    dataDisk: { ctrlSab: diskCtl, payloadSab: diskData, sizeBytes: ready.sizeBytes, opPort: link.port2 }, phoneFiles
+  }, phoneFiles ? [link.port2, phoneFiles.port] : [link.port2]);
+  const how = await Promise.race([mode, dead]), t1 = performance.now();
+  let h = how.resumedFromSnapshot ? await Promise.race([greet(6000), dead]) : null;
+  if (!h) {
+    if (!how.resumedFromSnapshot) await Promise.race([up, dead, sleep(120000)]);
+    feed('O|' + PORT + '|minis');
+    h = await Promise.race([greet(20000), dead]);
+  }
+  if (!h) throw new Error('the machine did not start: ' + notes.slice(-5).join('\n') + '\n' + consoleTail.slice(-600));
+  localStorage.removeItem('starting');
+  const t2 = performance.now();
+  let system;
+  if (h.system === false) system = { bytes: await Promise.race([installSystem(repositories, noSystem), dead]), ms: Math.round(performance.now() - t2) };
+  // Programs that ask for much more memory than they use (cargo: 512 MB at its
+  // start) would be refused on a small machine.
+  await Promise.race([quietly('echo 1 > /proc/sys/vm/overcommit_memory'), dead, sleep(5000)]);
+  return { version: h.version, system, resumed: how.resumedFromSnapshot, prepare: Math.round(t1 - t0), boot: Math.round(t2 - t1), diskMB: Math.round(ready.sizeBytes / 1048576), safeMode: h.safeMode, notes };
+}
+let booting = null;
+const start = arg => booting = booting || boot(arg);
+
+// Closed for being idle: the whole machine is saved, and goes on from there.
+// Should that fail, the disk is still good: the next start boots from it.
+minis.onsuspend = async () => {
+  if (!booting || jobs.size || stopped) return;
+  await booting;
+  const asked = performance.now(), no = nextId; nextId += 2;
+  const synced = await Promise.race([new Promise(ok => { stream(no, t => { if (t === CLOSE) ok(true); }); frame(OPEN, no, enc.encode('{"k":"sync"}')); }), sleep(3000)]);
+  const t = performance.now(), done = new Promise(ok => { saved = ok; });
+  feed('S|0|/snap/snapshot.bin');
+  // The app waits for 10 s in all. A machine of 0.5 GB took 3 s on an iPhone XS Max, one
+  // of 0.75 GB with other data in every page more than 6 when the phone was short of memory.
+  const r = await Promise.race([done, sleep(Math.max(9000 - (t - asked), 0))]);
+  // The files its kernel holds, by their numbers: it stands still now. Without
+  // them it does not go on: the next start is a new one.
+  if (r && r.ok && filesOn) { await sleep(20); sendQuiet(); localStorage.setItem('files', await minis.files.state()); }
+  return { synced: !!synced, ok: !!(r && r.ok), ms: Math.round(performance.now() - t), bytes: r && r.snapshotBytes };
+};
+</script>

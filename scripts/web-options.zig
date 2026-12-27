@@ -1,0 +1,15 @@
+pub const enabled = false;
+pub const decode_cache_enabled = true;
+pub const trace_fusion_enabled = false;
+pub const threaded_dispatch_enabled = false;
+pub const aot_profile_enabled = false;
+pub const helper_trace_fusion_enabled = false;
+pub const kernel_trace_fusion_enabled = false;
+pub const kernel_helper_fastpath_enabled = false;
+pub const page_fast_slots_enabled = false;
+pub const runtime_profile_enabled = false;
+pub const runtime_debug_trace_enabled = false;
+pub const arm64_fast_enabled = false;
+pub const fast_stats_enabled = false;
+pub const native_jit_enabled = false;
+pub const wasm_jit_enabled = true;

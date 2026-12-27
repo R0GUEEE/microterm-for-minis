@@ -40,6 +40,4 @@ The following changes are marked in each file. Each modified JavaScript file sta
 | `sources/linux_arm64_config` | TinyARM layers-converter | `CONFIG_FUSE_FS=y`. |
 | `sources/Dockerfile` | TinyARM layers-converter | Included for the build recipe. Stages for runc and vmtouch are not used in the shipped image. |
 
-Original to this project: `provider.js`, the embedded page it loads, the guest agent that runs commands, forwards phone files, phone commands and network, and the boot image layout.
-
-The Apache-2.0 source for the emulator changes and the guest agent is not published in this repository. The compiled files above are provided as is. If you need those sources for a legal reason, open an issue.
+Original to this project: `provider.js`, the embedded page it loads, the guest agent that runs commands, forwards phone files, phone commands and network, and the boot image layout. Their Apache-2.0 source is included: `src/provider.template.js`, `src/page.html`, `src/agent/` and `src/image/`. The changes to TinyARM and browser_wasi_shim are in `patches/`; the other changes to MicroTerm worker files are made by `scripts/assemble.py` from their pinned sources.

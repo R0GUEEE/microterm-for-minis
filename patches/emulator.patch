@@ -1,0 +1,2593 @@
+SPDX-License-Identifier: Apache-2.0
+
+Changes to TinyARM (https://trylle.com/xlab/tinyarm, Apache-2.0) at revision
+3a686c7bf24facc2fe572c71d1acc54e770bb209 for MicroTerm for Minis (unofficial).
+Not part of TinyARM and not endorsed by its authors. In a clean copy of it:
+
+    patch -p1 < emulator.patch
+    zig build web -Dwasm-jit=true      # Zig 0.17.0; gives zig-out/web/
+
+--- a/src/tinyarm/aarch64_cpu.zig
++++ b/src/tinyarm/aarch64_cpu.zig
+@@ -1706,14 +1706,16 @@
+ };
+ 
+ pub const Cpu = struct {
+-    pc: u64 = boot.kernel_load_addr,
+-    regs: [31]u64 = @splat(0),
+-    sp: u64 = 0,
+-    sp_el0: u64 = 0,
+-    nzcv: u32 = 0,
+-    daif: u64 = 0x3c0,
+-    dit: bool = false,
+-    current_el: u2 = 1,
++    // The registers come first (stricter alignment = lower offset): compiled code
++    // reaches them with one instruction, and two at a time.
++    regs: [31]u64 align(64) = @splat(0),
++    pc: u64 align(32) = boot.kernel_load_addr,
++    sp: u64 align(32) = 0,
++    sp_el0: u64 align(32) = 0,
++    nzcv: u32 align(32) = 0,
++    daif: u64 align(32) = 0x3c0,
++    dit: bool align(32) = false,
++    current_el: u2 align(32) = 1,
+     insn_counter: u64 = 0,
+     /// Error raised inside threaded code, handed back with ThreadedExit.fault.
+     threaded_error: anyerror = error.Unexpected,
+@@ -1856,35 +1858,35 @@
+     debug_user_trace_x16: [debug_user_trace_len]u64 = @splat(0),
+     debug_user_trace_x17: [debug_user_trace_len]u64 = @splat(0),
+     debug_user_trace_x8: [debug_user_trace_len]u64 = @splat(0),
+-    sctlr_el1: u64 = 0,
+-    tcr_el1: u64 = 0,
++    sctlr_el1: u64 align(32) = 0,
++    tcr_el1: u64 align(32) = 0,
+     ttbr0_el1: u64 = 0,
+     ttbr1_el1: u64 = 0,
+     mair_el1: u64 = 0,
+-    vbar_el1: u64 = 0,
+-    spsr_el1: u64 = 0,
+-    elr_el1: u64 = 0,
+-    esr_el1: u64 = 0,
+-    far_el1: u64 = 0,
++    vbar_el1: u64 align(32) = 0,
++    spsr_el1: u64 align(32) = 0,
++    elr_el1: u64 align(32) = 0,
++    esr_el1: u64 align(32) = 0,
++    far_el1: u64 align(32) = 0,
+     par_el1: u64 = 0,
+-    cpacr_el1: u64 = 0,
++    cpacr_el1: u64 align(32) = 0,
+     csselr_el1: u64 = 0,
+     contextidr_el1: u64 = 0,
+-    tpidr_el0: u64 = 0,
+-    tpidrro_el0: u64 = 0,
+-    tpidr_el1: u64 = 0,
+-    fpcr: u64 = 0,
+-    fpsr: u64 = 0,
+-    icc_pmr_el1: u64 = 0xff,
++    tpidr_el0: u64 align(32) = 0,
++    tpidrro_el0: u64 align(32) = 0,
++    tpidr_el1: u64 align(32) = 0,
++    fpcr: u64 align(32) = 0,
++    fpsr: u64 align(32) = 0,
++    icc_pmr_el1: u64 align(32) = 0xff,
+     cntp_tval_el0: u32 = 0,
+     cntp_ctl_el0: u32 = 0,
+     cntp_cval_el0: u64 = 0,
+     cntv_tval_el0: u32 = 0,
+-    cntv_ctl_el0: u32 = 0,
+-    cntv_cval_el0: u64 = 0,
++    cntv_ctl_el0: u32 align(32) = 0,
++    cntv_cval_el0: u64 align(32) = 0,
+     /// Which counters and timers EL0 may use (checkEl0SysregAccess).
+     cntkctl_el1: u64 = 0,
+-    vregs: [32]u128 = @splat(0),
++    vregs: [32]u128 align(32) = @splat(0),
+     tlb_read: [tlb_size]TlbEntry = @splat(.{}),
+     tlb_write: [tlb_size]TlbEntry = @splat(.{}),
+     tlb_execute: [tlb_size]TlbEntry = @splat(.{}),
+@@ -1904,22 +1906,22 @@
+     decoded_epoch: u64 = 1,
+     /// Bumped with either epoch; combined with the EL into block_validity so a
+     /// block's validity is checked with one compare.
+-    block_generation: u64 = 1,
+-    user_block_generation: u64 = 1,
++    block_generation: u64 align(32) = 1,
++    user_block_generation: u64 align(32) = 1,
+     /// EL1 code at a TTBR0 address is cached under cache_epoch, so a TTBR0
+     /// write must bump that too. Boot code runs there; cleared by flushTlb,
+     /// after which such a block has to be revalidated (which sets it again).
+     el1_user_code_decoded: bool = false,
+     kernel_ng_cached: bool = false,
+-    block_validity: u64 = 1 << 2,
++    block_validity: u64 align(32) = 1 << 2,
+     decoded_last_non_code_store_page: u64 = tlb_invalid_tag,
+     /// Set by initWithAllocator or useDecodedCache. (A static fallback cache
+     /// here was 16.5 MB of initialized data in every binary.)
+     decoded_cache: *DecodedCacheStorage = undefined,
+     decoded_cache_allocator: ?std.mem.Allocator = null,
+-    exclusive_valid: bool = false,
+-    exclusive_addr: u64 = 0,
+-    exclusive_size: u8 = 0,
++    exclusive_valid: bool align(32) = false,
++    exclusive_addr: u64 align(32) = 0,
++    exclusive_size: u8 align(32) = 0,
+     timer_started: bool = false,
+     timer_start_ns: i96 = 0,
+     timer_last_ns: i96 = 0,
+@@ -6063,7 +6065,7 @@
+                     block.jit_st = prev_jit_st;
+                 } else {
+                     block.jit_gen = wj.block_gen;
+-                    block.jit_st = if (wj.isAvailable()) wj.cur_threshold else wasm_jit.jit_st_never;
++                    block.jit_st = if (wj.isAvailable()) wj.initialJitState(self, pc, insns_dst, len) else wasm_jit.jit_st_never;
+                 }
+             } else {
+                 block.jit_gen = 0;
+--- a/src/tinyarm/devices.zig
++++ b/src/tinyarm/devices.zig
+@@ -36,6 +36,7 @@
+     pub const max_queue = 2 + 2 * @as(u32, config.max_ports);
+     pub const default_queue_num = 16;
+     pub const net_queue_num = 256;
++    pub const blk_queue_num = 256;
+     pub const ninep_queue_num = 256;
+     /// What QEMU's virtio-mmio reports for every queue, so that a driver with
+     /// a fixed queue size it accepts finds room on the `virt` machine too.
+@@ -130,6 +131,11 @@
+         var dev = VirtioDevice.init(.block, irq_num, 2);
+         const sectors = byte_size / 512;
+         std.mem.writeInt(u64, dev.config_space[0..8], sectors, .little);
++        // Without a limit of its own a driver puts one segment in a request:
++        // Linux then sends each page as a request.
++        dev.device_features |= 1 << blk_f_seg_max;
++        std.mem.writeInt(u32, dev.config_space[12..16], blk_seg_max, .little);
++        dev.configureQueues();
+         return dev;
+     }
+ 
+@@ -142,6 +148,10 @@
+     /// virtio-blk feature bits: a read-only disk, and a write cache the guest
+     /// flushes (VIRTIO_BLK_T_FLUSH reaches the host file's fsync).
+     pub const blk_f_ro = 5;
++    /// The most data segments in a request: what a queue holds beside the
++    /// request's header and its status.
++    pub const blk_f_seg_max = 2;
++    pub const blk_seg_max: u32 = blk_queue_num - 2;
+     pub const blk_f_flush = 9;
+ 
+     /// virtio-blk feature bits and limits for discard and write-zeroes.
+@@ -216,6 +226,12 @@
+                 }
+                 self.queues[0].manual_recv = true;
+             },
++            .block => {
++                for (&self.queues) |*queue| {
++                    queue.num = blk_queue_num;
++                    queue.num_max = blk_queue_num;
++                }
++            },
+             .@"9p" => {
+                 for (&self.queues) |*queue| {
+                     queue.num = ninep_queue_num;
+@@ -793,6 +809,9 @@
+     /// A device has work for the runtime that is not a virtqueue notify
+     /// (output in a UART). Cleared when the runtime looks.
+     host_work: std.atomic.Value(bool) = .init(false),
++    /// Requests that wait for an answer from the host (ninep.Remote): the
++    /// boot core looks for it often, also while it is idle.
++    host_waiting: std.atomic.Value(bool) = .init(false),
+ 
+     pub const VirtDevices = struct {
+         io: std.Io,
+@@ -1272,6 +1291,9 @@
+     try std.testing.expectEqual(@as(u64, 0x74726976), dev.read(0x000, .u32));
+     try std.testing.expectEqual(@as(u64, 2), dev.read(0x008, .u32));
+     try std.testing.expectEqual(@as(u64, 8), dev.read(0x100, .u64));
++    try std.testing.expectEqual(@as(u64, VirtioDevice.blk_queue_num), dev.read(0x034, .u32));
++    try std.testing.expect(dev.read(0x010, .u32) & (1 << VirtioDevice.blk_f_seg_max) != 0);
++    try std.testing.expectEqual(@as(u64, VirtioDevice.blk_queue_num - 2), dev.read(0x100 + 12, .u32));
+     _ = dev.write(0x030, 1, .u32, &plic);
+     _ = dev.write(0x038, 8, .u32, &plic);
+     _ = dev.write(0x080, 0x12345678, .u32, &plic);
+--- a/src/tinyarm/ninep.zig
++++ b/src/tinyarm/ninep.zig
+@@ -103,6 +103,8 @@
+     /// Under the mapped and none models the workspace mode file is folded
+     /// into the host files once, on the first request.
+     share_mode_db_folded: bool = false,
++    /// See initRemote.
++    remote: ?Remote = null,
+ 
+     pub fn init(root_path: []const u8, info_path: ?[]const u8, info_text: []const u8) Backend {
+         return .{
+@@ -129,6 +131,21 @@
+         return backend;
+     }
+ 
++    /// The host answers: every message goes to `file` as it is, and the
++    /// answers are read from it, in the order in which they are ready.
++    /// A write is one message. A read returns the next answer, or nothing;
++    /// its offset is how long it may wait for one, in microseconds.
++    pub fn initRemote(file: std.Io.File) Backend {
++        var backend = initEmpty();
++        backend.remote = .{ .file = file };
++        return backend;
++    }
++
++    pub fn remoteWaiting(self: *const Backend) bool {
++        const remote = if (self.remote) |*remote| remote else return false;
++        return remote.waiting.items.len > 0;
++    }
++
+     pub fn initWorkspace(root_path: []const u8) Backend {
+         var backend = init(root_path, null, &.{});
+         backend.is_workspace = true;
+@@ -222,6 +239,10 @@
+             allocator.free(fid.path);
+         }
+         self.fids.deinit(allocator);
++        if (self.remote) |*remote| {
++            remote.file.close(io);
++            remote.waiting.deinit(allocator);
++        }
+         if (self.workspace_mode_dirty) self.workspaceModeFlush(io) catch {};
+         for (self.workspace_modes.items) |entry| allocator.free(entry.rel_path);
+         self.workspace_modes.deinit(allocator);
+@@ -250,6 +271,12 @@
+             try w.writeInt(u32, @intCast(fid.path.len), .little);
+             try w.writeAll(fid.path);
+         }
++        const waiting: []const Remote.Request = if (self.remote) |remote| remote.waiting.items else &.{};
++        try w.writeInt(u32, @intCast(waiting.len), .little);
++        for (waiting) |request| {
++            try w.writeInt(u16, request.tag, .little);
++            try w.writeInt(u16, request.desc_index, .little);
++        }
+     }
+ 
+     /// Replaces the fid table with one from writeSnapshot. Files that were
+@@ -288,6 +315,14 @@
+             }
+             try self.fids.append(allocator, fid);
+         }
++        // Whoever was to answer these is gone: they fail (remoteReceive).
++        const waiting = try r.takeInt(u32, .little);
++        if (waiting != 0 and self.remote == null) return error.SnapshotCorrupt;
++        for (0..waiting) |_| {
++            const tag = try r.takeInt(u16, .little);
++            const desc_index = try r.takeInt(u16, .little);
++            try self.remote.?.waiting.append(allocator, .{ .tag = tag, .desc_index = desc_index, .slow = true, .lost = true });
++        }
+     }
+ 
+     fn findIndex(self: Backend, fid: u32) ?usize {
+@@ -628,6 +663,132 @@
+     NameTooLong,
+ };
+ 
++/// A share the host serves (Backend.initRemote).
++pub const Remote = struct {
++    file: std.Io.File,
++    waiting: std.ArrayList(Request) = .empty,
++
++    const Request = struct {
++        tag: u16,
++        desc_index: u16,
++        /// Not answered in time to be waited for: looked after now and then.
++        slow: bool = false,
++        /// From a saved machine: no answer will come.
++        lost: bool = false,
++    };
++
++    pub const largest_message = 512 * 1024;
++};
++
++/// Passes a request on. Its descriptors stay with the host until the answer.
++pub fn remoteSend(
++    allocator: std.mem.Allocator,
++    io: std.Io,
++    backend: *Backend,
++    mem: *memory.MachineMemory,
++    bus: *devices.DeviceBus,
++    dev: *devices.VirtioDevice,
++    queue: *devices.VirtioDevice.Queue,
++    desc_index: u16,
++    stats: virtq.ChainStats,
++) !void {
++    const remote = &backend.remote.?;
++    try backend.request_scratch.resize(allocator, stats.read_size);
++    const request = backend.request_scratch.items;
++    try virtq.copyFromChain(mem, queue, desc_index, 0, request);
++    const size = if (request.len < 7) 0 else std.mem.readInt(u32, request[0..4], .little);
++    if (size < 7 or size > request.len or size > Remote.largest_message) {
++        try sendError(mem, bus, dev, queue, desc_index, 0, p9_eproto);
++        return;
++    }
++    const tag = std.mem.readInt(u16, request[5..7], .little);
++    // A session begins: nothing of an earlier one is waited for.
++    if (request[4] == 100) remote.waiting.clearRetainingCapacity();
++    try remote.waiting.ensureUnusedCapacity(allocator, 1);
++    _ = remote.file.writePositional(io, &.{request[0..size]}, 0) catch {
++        try sendError(mem, bus, dev, queue, desc_index, tag, p9_eio);
++        return;
++    };
++    remote.waiting.appendAssumeCapacity(.{ .tag = tag, .desc_index = desc_index });
++    queue.last_avail_idx +%= 1;
++}
++
++/// Hands on the answers that are ready. With `wait_ns` it waits that long for
++/// those to requests just sent; what takes longer comes in a later call.
++pub fn remoteReceive(
++    allocator: std.mem.Allocator,
++    io: std.Io,
++    backend: *Backend,
++    mem: *memory.MachineMemory,
++    bus: *devices.DeviceBus,
++    dev: *devices.VirtioDevice,
++    queue: *devices.VirtioDevice.Queue,
++    wait_ns: u64,
++) !void {
++    const remote = &backend.remote.?;
++    if (queue.ready == 0) remote.waiting.clearRetainingCapacity(); // the guest started again
++    var index: usize = 0;
++    while (index < remote.waiting.items.len) {
++        const request = remote.waiting.items[index];
++        if (!request.lost) {
++            index += 1;
++            continue;
++        }
++        _ = remote.waiting.swapRemove(index);
++        try remoteReply(mem, bus, dev, queue, request.desc_index, &errorReply(request.tag, p9_eio));
++    }
++    const began = std.Io.Timestamp.now(io, .awake).toNanoseconds();
++    try backend.reply_scratch.resize(allocator, Remote.largest_message);
++    while (remote.waiting.items.len > 0) {
++        var wait_us: u64 = 0;
++        for (remote.waiting.items) |request| {
++            if (request.slow) continue;
++            const passed: u64 = @intCast(@max(std.Io.Timestamp.now(io, .awake).toNanoseconds() - began, 0));
++            wait_us = (wait_ns -| passed) / std.time.ns_per_us;
++            break;
++        }
++        const size = remote.file.readPositional(io, &.{backend.reply_scratch.items}, wait_us) catch 0;
++        if (size < 7) {
++            if (wait_us > 0) continue;
++            for (remote.waiting.items) |*request| request.slow = true;
++            return;
++        }
++        try remoteAnswer(backend, mem, bus, dev, queue, backend.reply_scratch.items[0..size]);
++    }
++}
++
++fn remoteAnswer(
++    backend: *Backend,
++    mem: *memory.MachineMemory,
++    bus: *devices.DeviceBus,
++    dev: *devices.VirtioDevice,
++    queue: *devices.VirtioDevice.Queue,
++    reply: []const u8,
++) !void {
++    const waiting = &backend.remote.?.waiting;
++    const tag = std.mem.readInt(u16, reply[5..7], .little);
++    for (waiting.items, 0..) |request, at| {
++        if (request.tag != tag) continue;
++        _ = waiting.swapRemove(at);
++        // An answer that does not fit is not one the guest can use.
++        const stats = try virtq.chainStats(mem, queue, request.desc_index);
++        return remoteReply(mem, bus, dev, queue, request.desc_index, if (reply.len <= stats.write_size) reply else &errorReply(tag, p9_eio));
++    }
++}
++
++fn remoteReply(
++    mem: *memory.MachineMemory,
++    bus: *devices.DeviceBus,
++    dev: *devices.VirtioDevice,
++    queue: *devices.VirtioDevice.Queue,
++    desc_index: u16,
++    reply: []const u8,
++) !void {
++    try virtq.copyToChain(mem, queue, desc_index, 0, reply);
++    try virtq.publishUsed(mem, queue, desc_index, @intCast(reply.len));
++    bus.raiseVirtioUsedBufferInterrupt(dev);
++}
++
+ pub fn service(
+     allocator: std.mem.Allocator,
+     io: std.Io,
+@@ -1031,14 +1192,19 @@
+     tag: u16,
+     errno: u32,
+ ) !void {
++    const reply = errorReply(tag, errno);
++    try virtq.copyToChain(mem, queue, desc_index, 0, &reply);
++    try virtq.consume(mem, queue, desc_index, reply.len);
++    bus.raiseVirtioUsedBufferInterrupt(dev);
++}
++
++fn errorReply(tag: u16, errno: u32) [11]u8 {
+     var reply: [11]u8 = undefined;
+     std.mem.writeInt(u32, reply[0..4], reply.len, .little);
+     reply[4] = 7;
+     std.mem.writeInt(u16, reply[5..7], tag, .little);
+     std.mem.writeInt(u32, reply[7..11], errno, .little);
+-    try virtq.copyToChain(mem, queue, desc_index, 0, &reply);
+-    try virtq.consume(mem, queue, desc_index, reply.len);
+-    bus.raiseVirtioUsedBufferInterrupt(dev);
++    return reply;
+ }
+ 
+ fn p9Errno(err: anyerror) u32 {
+@@ -2376,4 +2542,100 @@
+     const rec: AttrRecord = .{ .mode = 0o1777, .gid = 7 };
+     try std.testing.expectEqual(rec, AttrRecord.decode(&rec.encode()).?);
+     try std.testing.expectEqual(@as(?AttrRecord, null), AttrRecord.decode("TA\x02\x00"));
++}
++
++test "a share the host serves: answers in any order, late ones, and those lost with a snapshot" {
++    const boot = @import("boot.zig");
++    const base = boot.ram_base_addr;
++    const io = std.testing.io;
++    const allocator = std.testing.allocator;
++    var low: [16]u8 = @splat(0);
++    var ram: [64 * 1024]u8 = @splat(0);
++    var mem = memory.MachineMemory{ .low_ram = &low, .ram = &ram };
++    var virtio = [_]devices.VirtioDevice{.{ .kind = .@"9p", .irq_num = 0, .device_id = 9 }};
++    var bus: devices.DeviceBus = .{ .virtio = &virtio };
++    const dev = &virtio[0];
++    const queue = &dev.queues[0];
++    queue.* = .{ .ready = 1, .num = 16, .desc_addr = base, .avail_addr = base + 0x400, .used_addr = base + 0x600 };
++
++    // The host is a file here: what is written is a request, and what the
++    // test puts there instead is the next answer.
++    var tmp = std.testing.tmpDir(.{});
++    defer tmp.cleanup();
++    const file = try tmp.dir.createFile(io, "remote-9p", .{ .read = true });
++    var backend = Backend.initRemote(file);
++    defer backend.deinit(allocator, io);
++
++    const Guest = struct {
++        fn ask(m: *memory.MachineMemory, q: *devices.VirtioDevice.Queue, slot: u16, tag: u16) !void {
++            const out = base + 0x1000 + @as(u64, slot) * 0x100;
++            try m.writeInt(u32, out, 11);
++            try m.writeInt(u8, out + 4, 120);
++            try m.writeInt(u16, out + 5, tag);
++            const desc = q.desc_addr + @as(u64, slot) * 2 * 16;
++            for ([_]u64{ out, out + 0x80 }, 0..) |addr, i| {
++                try m.writeInt(u64, desc + i * 16, addr);
++                try m.writeInt(u32, desc + i * 16 + 8, if (i == 0) 11 else 64);
++                try m.writeInt(u16, desc + i * 16 + 12, if (i == 0) virtq.desc_f_next else virtq.desc_f_write);
++                try m.writeInt(u16, desc + i * 16 + 14, slot * 2 + 1);
++            }
++            const at = try m.readInt(u16, q.avail_addr + 2, .read);
++            try m.writeInt(u16, q.avail_addr + 4 + @as(u64, at % 16) * 2, slot * 2);
++            try m.writeInt(u16, q.avail_addr + 2, at +% 1);
++        }
++        fn used(m: *memory.MachineMemory, q: *devices.VirtioDevice.Queue, n: u16) !u32 {
++            return m.readInt(u32, q.used_addr + 4 + @as(u64, n) * 8, .read);
++        }
++    };
++    const Host = struct {
++        fn answer(f: std.Io.File, tag: u16) !void {
++            var reply = [_]u8{ 7, 0, 0, 0, 121, 0, 0 };
++            std.mem.writeInt(u16, reply[5..7], tag, .little);
++            try f.setLength(std.testing.io, 0);
++            try f.writePositionalAll(std.testing.io, &reply, 0);
++        }
++    };
++
++    for (0..3) |slot| {
++        try Guest.ask(&mem, queue, @intCast(slot), @intCast(100 + slot));
++        const desc_index = (try virtq.nextAvailable(&mem, queue)).?;
++        try remoteSend(allocator, io, &backend, &mem, &bus, dev, queue, desc_index, try virtq.chainStats(&mem, queue, desc_index));
++    }
++    try std.testing.expect((try virtq.nextAvailable(&mem, queue)) == null);
++    try std.testing.expectEqual(@as(u16, 0), try mem.readInt(u16, queue.used_addr + 2, .read));
++
++    // The second is ready first; an answer to nothing is left out. (This file
++    // gives the same answer again and again, so the read must end by itself.)
++    backend.remote.?.waiting.items[0].slow = true;
++    backend.remote.?.waiting.items[1].slow = true;
++    backend.remote.?.waiting.items[2].slow = true;
++    try file.setLength(io, 0);
++    try remoteReceive(allocator, io, &backend, &mem, &bus, dev, queue, 0);
++    try std.testing.expectEqual(@as(usize, 3), backend.remote.?.waiting.items.len);
++    try Host.answer(file, 101);
++    const size = try file.readPositional(io, &.{backend.reply_scratch.items}, 0);
++    try std.testing.expectEqual(@as(usize, 7), size);
++    try remoteAnswer(&backend, &mem, &bus, dev, queue, backend.reply_scratch.items[0..size]);
++    try remoteAnswer(&backend, &mem, &bus, dev, queue, backend.reply_scratch.items[0..size]);
++    try std.testing.expectEqual(@as(u16, 1), try mem.readInt(u16, queue.used_addr + 2, .read));
++    try std.testing.expectEqual(@as(u32, 2), try Guest.used(&mem, queue, 0));
++    try std.testing.expectEqual(@as(u8, 121), try mem.readInt(u8, base + 0x1000 + 0x100 + 0x80 + 4, .read));
++
++    // Saved with two unanswered: they fail in the machine that goes on.
++    var saved: std.Io.Writer.Allocating = .init(allocator);
++    defer saved.deinit();
++    try backend.writeSnapshot(&saved.writer);
++    var reader = std.Io.Reader.fixed(saved.written());
++    backend.remote.?.waiting.clearRetainingCapacity();
++    try backend.readSnapshot(allocator, io, &reader);
++    try std.testing.expect(backend.remoteWaiting());
++    try remoteReceive(allocator, io, &backend, &mem, &bus, dev, queue, 0);
++    try std.testing.expect(!backend.remoteWaiting());
++    try std.testing.expectEqual(@as(u16, 3), try mem.readInt(u16, queue.used_addr + 2, .read));
++    for ([_]u64{ 0, 2 }) |slot| {
++        const reply = base + 0x1000 + slot * 0x100 + 0x80;
++        try std.testing.expectEqual(@as(u8, 7), try mem.readInt(u8, reply + 4, .read));
++        try std.testing.expectEqual(@as(u16, @intCast(100 + slot)), try mem.readInt(u16, reply + 5, .read));
++        try std.testing.expectEqual(@as(u32, p9_eio), try mem.readInt(u32, reply + 7, .read));
++    }
+ }
+--- a/src/tinyarm/smp.zig
++++ b/src/tinyarm/smp.zig
+@@ -169,6 +169,9 @@
+     waker: hostwake.Waker = .{},
+     /// Futex word, bumped to wake the core from WFI or power-off.
+     wake: std.atomic.Value(u32) = .init(0),
++    /// The core's last idle wait was short: look for the next wake before
++    /// sleeping (pollWake). Only the core itself uses this.
++    idle_poll: bool = false,
+     /// 1 while the core waits at a pause (pauseOthers) for a snapshot.
+     paused: std.atomic.Value(u32) = .init(0),
+     /// CPU_ON arguments, published by `power` = on_pending.
+@@ -631,20 +634,44 @@
+                 var wait_ns = max_ns;
+                 if (comptime is_wasm_smp) if (cpu.cpu_index == 0) {
+                     wait_ns = @min(wait_ns, 5 * std.time.ns_per_ms);
++                    if (self.bus.host_waiting.load(.seq_cst)) wait_ns = @min(wait_ns, 500 * std.time.ns_per_us);
+                     // As in Runtime.idleWait: a held line waits for its end only.
+                     for (self.bus.uarts()) |uart| {
+                         if (uart.output_len > 0) wait_ns = @min(wait_ns, virt.uart_line_wait_ns);
+                     }
+                 };
+-                self.io.futexWaitTimeout(u32, &per.wake.raw, seq, .{ .duration = .{ .raw = .fromNanoseconds(wait_ns), .clock = .awake } }) catch {};
++                if (!(is_wasm_smp and per.idle_poll and pollWake(self.io, per, seq, began, wait_ns)))
++                    self.io.futexWaitTimeout(u32, &per.wake.raw, seq, .{ .duration = .{ .raw = .fromNanoseconds(wait_ns), .clock = .awake } }) catch {};
+             }
+             per.stats.wfi_sleeps += 1;
+         }
+         per.running.store(1, .seq_cst);
+         const now = std.Io.Timestamp.now(self.io, .awake).toNanoseconds();
++        if (nothing_pending) per.idle_poll = now - began < idle_poll_after_ns;
+         per.stats.idle_ns += @intCast(@max(now - began, 0));
+     }
+ 
++    /// How long an idle core looks for its next wake before it sleeps, and
++    /// the longest idle time after which it does so the next time.
++    const idle_poll_ns: i96 = 80 * std.time.ns_per_us;
++    const idle_poll_after_ns: i96 = 200 * std.time.ns_per_us;
++
++    /// In the browser the wake of a sleeping worker takes longer than a small
++    /// disk access, and an access from another core than the boot core needs
++    /// two. While waits are short, look for the kick first. The first long wait
++    /// ends this, so that an idle machine sleeps. True: kicked, or time is up.
++    fn pollWake(io: std.Io, per: *const PerCpu, seq: u32, began: i96, max_ns: u64) bool {
++        const window = @min(idle_poll_ns, @as(i96, max_ns));
++        while (true) {
++            for (0..64) |_| {
++                if (per.wake.load(.seq_cst) != seq) return true;
++                std.atomic.spinLoopHint();
++            }
++            const waited = std.Io.Timestamp.now(io, .awake).toNanoseconds() - began;
++            if (waited >= window or waited < 0) return window == max_ns;
++        }
++    }
++
+     /// Marks core `index` as not running guest code across a host wait (the
+     /// boot core's device hooks), so TLB shootdowns need not wait for it.
+     pub fn beginHostWait(self: *Shared, index: u32) void {
+@@ -1312,4 +1339,15 @@
+ test "smp mutual concurrent IC IVAU + DSB ISH never deadlocks" {
+     try runSmpMutualIcDsbTest(true);
+     try runSmpMutualIcDsbTest(false);
++}
++
++test "an idle core's look for a wake ends on a kick, its window or the deadline" {
++    const io = std.testing.io;
++    var per: PerCpu = .{};
++    const now = std.Io.Timestamp.now(io, .awake).toNanoseconds();
++    _ = per.wake.fetchAdd(1, .seq_cst);
++    try std.testing.expect(Shared.pollWake(io, &per, 0, now, std.time.ns_per_s));
++    // No kick: the caller sleeps, unless its own deadline has passed.
++    try std.testing.expect(!Shared.pollWake(io, &per, 1, now, std.time.ns_per_s));
++    try std.testing.expect(Shared.pollWake(io, &per, 1, now, 1000));
+ }
+--- a/src/tinyarm/virtio_queue.zig
++++ b/src/tinyarm/virtio_queue.zig
+@@ -141,6 +141,13 @@
+ }
+ 
+ pub fn consume(mem: *memory.MachineMemory, queue: *devices.VirtioDevice.Queue, desc_index: u16, len: u32) !void {
++    try publishUsed(mem, queue, desc_index, len);
++    queue.last_avail_idx +%= 1;
++}
++
++/// Gives a chain back to the driver. For one that was taken earlier, by
++/// moving last_avail_idx on: a device may finish requests in any order.
++pub fn publishUsed(mem: *memory.MachineMemory, queue: *devices.VirtioDevice.Queue, desc_index: u16, len: u32) !void {
+     const used_idx = try mem.readInt(u16, queue.used_addr + 2, .read);
+     const ring_index = used_idx & @as(u16, @truncate(queue.num - 1));
+     const elem = queue.used_addr + 4 + @as(u64, ring_index) * 8;
+@@ -149,7 +156,6 @@
+     // Publish the used element before the index.
+     smp.fenceRelease();
+     try mem.writeInt(u16, queue.used_addr + 2, used_idx +% 1);
+-    queue.last_avail_idx +%= 1;
+ }
+ 
+ fn writeDesc(mem: *memory.MachineMemory, queue: devices.VirtioDevice.Queue, index: u16, desc: Descriptor) !void {
+--- a/src/tinyarm/virtio_runtime.zig
++++ b/src/tinyarm/virtio_runtime.zig
+@@ -218,6 +218,10 @@
+     console: ConsoleState = .{},
+     block_scratch: std.ArrayList(u8) = .empty,
+     mux_scratch: std.ArrayList(u8) = .empty,
++    /// When pollRemoteShares last looked.
++    remote_polled_ns: i96 = 0,
++    /// Since when a snapshot is put off for answers of the host.
++    snapshot_held_ns: ?i96 = null,
+     stdin_mux_scratch: std.ArrayList(u8) = .empty,
+     /// When the hooks last read host stdin (host nanoseconds).
+     stdin_read_ns: ?i96 = null,
+@@ -398,6 +402,7 @@
+         try self.serviceUartOutput(mem, cpu.timer_last_ns);
+         try self.drainNotifications(mem);
+         try self.pollReadyQueues(mem);
++        try self.pollRemoteShares(mem, cpu.timer_last_ns);
+         try self.pollNetwork(mem);
+         try self.servicePorts(mem);
+         try self.serviceConsoleInput(mem, self.stdinDue(cpu));
+@@ -409,6 +414,13 @@
+         // (block writes are on the host file), so the machine and its
+         // writable drives agree here.
+         if (embed.snapshotRequested()) {
++            // What the host still works on is given a moment: a request that
++            // is saved unanswered fails when the machine goes on.
++            if (self.remoteWaiting()) {
++                const held_ns = self.snapshot_held_ns orelse cpu.timer_last_ns;
++                self.snapshot_held_ns = held_ns;
++                if (cpu.timer_last_ns - held_ns < snapshot_hold_ns) return;
++            }
+             self.snapshot_pending = true;
+             cpu.power_down = true;
+         }
+@@ -424,6 +436,7 @@
+         try self.drainHtifConsole(mem);
+         try self.drainNotifications(mem);
+         try self.pollReadyQueues(mem);
++        try self.pollRemoteShares(mem, cpu.timer_last_ns);
+         try self.pollNetwork(mem);
+         if (self.initHandshakeStarted() and !self.initHandshakeDone() and !self.rearm_handshake) {
+             cpu.power_down = true;
+@@ -583,6 +596,10 @@
+                     }
+                     const backend_index = ninePIndexFor(bus, notify.virtio_index) orelse return;
+                     if (backend_index >= self.ninep_backends.len) return;
++                    if (self.ninep_backends[backend_index].remote != null) {
++                        try ninep.remoteSend(self.allocator, self.io, &self.ninep_backends[backend_index], mem, bus, dev, queue, desc_index, stats);
++                        continue;
++                    }
+                     try ninep.service(
+                         self.allocator,
+                         self.io,
+@@ -598,8 +615,36 @@
+                 },
+             }
+         }
++        if (dev.kind == .@"9p") {
++            const index = ninePIndexFor(bus, notify.virtio_index) orelse return;
++            if (index >= self.ninep_backends.len or !self.ninep_backends[index].remoteWaiting()) return;
++            try ninep.remoteReceive(self.allocator, self.io, &self.ninep_backends[index], mem, bus, dev, queue, remote_wait_ns);
++            if (self.ninep_backends[index].remoteWaiting()) bus.host_waiting.store(true, .seq_cst);
++        }
+     }
+ 
++    /// Answers from the host to a share it serves (ninep.Remote).
++    fn pollRemoteShares(self: *Runtime, mem: *memory.MachineMemory, now_ns: i96) !void {
++        const bus = mem.devices orelse return;
++        if (!self.remoteWaiting() or now_ns -% self.remote_polled_ns < remote_poll_ns) return;
++        self.remote_polled_ns = now_ns;
++        for (bus.virtio, 0..) |*dev, virtio_index| {
++            if (dev.kind != .@"9p") continue;
++            const index = ninePIndexFor(bus, virtio_index) orelse continue;
++            if (index >= self.ninep_backends.len) continue;
++            const backend = &self.ninep_backends[index];
++            if (backend.remoteWaiting()) try ninep.remoteReceive(self.allocator, self.io, backend, mem, bus, dev, &dev.queues[0], 0);
++        }
++        bus.host_waiting.store(self.remoteWaiting(), .seq_cst);
++    }
++
++    fn remoteWaiting(self: *const Runtime) bool {
++        for (&self.ninep_backends) |*backend| {
++            if (backend.remoteWaiting()) return true;
++        }
++        return false;
++    }
++
+     /// virtio-rng: fills the guest's buffer with the host's random bytes.
+     fn serviceEntropy(
+         self: *Runtime,
+@@ -743,6 +788,7 @@
+                     sector,
+                     data_len,
+                     write_size,
++                    stats.desc_count,
+                 );
+                 try virtq.consume(mem, queue, desc_index, @intCast(write_size));
+             },
+@@ -751,7 +797,7 @@
+                 if (cpu_profile_options.runtime_profile_enabled) {
+                     if (self.profile) |counters| counters.virtio_block_bytes +|= @intCast(data_len);
+                 }
+-                const ok = try self.writeChainToBlock(mem, queue, desc_index, &self.blocks[block_index], sector, data_len);
++                const ok = try self.writeChainToBlock(mem, queue, desc_index, &self.blocks[block_index], sector, data_len, stats.desc_count);
+                 try completeBlockStatus(mem, queue, desc_index, if (ok) virtio_blk_s_ok else virtio_blk_s_ioerr, 1);
+             },
+             virtio_blk_t_flush => {
+@@ -805,6 +851,19 @@
+         return virtio_blk_s_ok;
+     }
+ 
++    /// How much of a request in several segments goes to the disk file at once.
++    const block_gather_size = 1 << 20;
++
++    /// The buffer a request's segments are put together in, or null where they
++    /// go one by one: the request has one segment, or there is no memory.
++    fn blockGather(self: *Runtime, block: *const BlockBackend, desc_count: u32, data_len: usize) ?[]u8 {
++        // The header, one segment and the status.
++        if (block.file == null or desc_count <= 3 or data_len == 0) return null;
++        const size = @min(data_len, block_gather_size);
++        self.block_scratch.resize(self.allocator, size) catch return null;
++        return self.block_scratch.items[0..size];
++    }
++
+     /// A write request's data, from the guest's buffers straight to the disk
+     /// file (no copy through a scratch buffer), as reads go the other way.
+     fn writeChainToBlock(
+@@ -815,12 +874,25 @@
+         block: *BlockBackend,
+         sector: u64,
+         data_len: usize,
++        desc_count: u32,
+     ) !bool {
+         if (data_len == 0) return true;
+         const offset = std.math.mul(u64, sector, sector_size) catch return false;
+         if (offset > block.size or data_len > block.size - offset) return false;
+         if (!block.writable) return false; // VIRTIO_BLK_F_RO, or data in memory
+         const file = block.file.?;
++        // Each access to the file has a fixed cost, in the browser a trip to
++        // another worker: many small segments go together.
++        if (self.blockGather(block, desc_count, data_len)) |buffer| {
++            var at: usize = 0;
++            while (at < data_len) {
++                const part = buffer[0..@min(buffer.len, data_len - at)];
++                try virtq.copyFromChain(mem, queue, desc_index, @intCast(16 + at), part);
++                try file.writePositionalAll(self.io, part, offset + at);
++                at += part.len;
++            }
++            return true;
++        }
+         var index = desc_index;
+         var skip: u64 = 16;
+         var done: usize = 0;
+@@ -855,10 +927,26 @@
+         sector: u64,
+         data_len: usize,
+         write_size: usize,
++        desc_count: u32,
+     ) !bool {
+         const file_offset = std.math.mul(u64, sector, sector_size) catch return self.zeroBlockReadResponse(mem, queue, desc_index, write_size);
+         var ok = file_offset <= block.size and data_len <= block.size - file_offset;
+         const status_offset = write_size - 1;
++        if (ok and data_len == status_offset) if (self.blockGather(block, desc_count, data_len)) |buffer| {
++            var at: usize = 0;
++            while (at < data_len) {
++                const part = buffer[0..@min(buffer.len, data_len - at)];
++                const count = if (ok) try block.readAt(self.io, part, file_offset + at) else 0;
++                if (count != part.len) {
++                    @memset(part[count..], 0);
++                    ok = false;
++                }
++                try virtq.copyToChain(mem, queue, desc_index, @intCast(at), part);
++                at += part.len;
++            }
++            try virtq.copyToChain(mem, queue, desc_index, @intCast(status_offset), &.{if (ok) virtio_blk_s_ok else virtio_blk_s_ioerr});
++            return ok;
++        };
+         var write_offset: usize = 0;
+         var index = desc_index;
+         var seen: u16 = 0;
+@@ -1768,17 +1856,30 @@
+     return index;
+ }
+ 
++/// How long the machine stands still for the host's answer to what it has just
++/// asked of a share the host serves. Most come well within it.
++const remote_wait_ns = 3 * std.time.ns_per_ms;
++/// How often it looks for later ones.
++const remote_poll_ns = 100 * std.time.ns_per_us;
++const snapshot_hold_ns = std.time.ns_per_s;
++
+ fn defaultNinePBackends(io: std.Io, info_text: []const u8) [3]ninep.Backend {
+     return .{
+         // The host root only for -mount (shareHostRoot).
+         ninep.Backend.initEmpty(),
+         ninep.Backend.init("pack", "pack/info", info_text),
+-        // The `workspace` directory next to the config, if there is one;
+-        // otherwise no share (an empty root path would serve the cwd).
+-        if (hasWorkspaceDir(io)) ninep.Backend.initWorkspace("workspace") else ninep.Backend.initAbsent(),
++        // What the host serves itself, or the `workspace` directory next to
++        // the config, if there is one; otherwise no share (an empty root path
++        // would serve the cwd).
++        if (openRemoteShare(io)) |file| ninep.Backend.initRemote(file) else if (hasWorkspaceDir(io)) ninep.Backend.initWorkspace("workspace") else ninep.Backend.initAbsent(),
+     };
+ }
+ 
++/// A file `remote-9p` in the pack stands for a share the host serves.
++fn openRemoteShare(io: std.Io) ?std.Io.File {
++    return std.Io.Dir.cwd().openFile(io, hostPath("pack/remote-9p"), .{ .mode = .read_write }) catch null;
++}
++
+ fn hasWorkspaceDir(io: std.Io) bool {
+     const stat = std.Io.Dir.cwd().statFile(io, hostPath("workspace"), .{ .follow_symlinks = false }) catch return false;
+     return stat.kind == .directory;
+@@ -1935,6 +2036,111 @@
+     try std.testing.expectEqual(@as(u8, virtio_blk_s_ok), try mem.readInt(u8, base + 0x520, .read));
+     try std.testing.expectEqual(@as(u16, 1), dev.queues[0].last_avail_idx);
+     try std.testing.expect(dev.int_status != 0);
++}
++
++test "a disk request in many segments, larger than the gather buffer" {
++    const allocator = std.testing.allocator;
++    const base = boot.ram_base_addr;
++    const count = 254;
++    // Segments of different sizes, as a guest's pages and joined pages are.
++    const Layout = struct {
++        fn len(i: usize) u32 {
++            return @intCast(sector_size * (1 + (i * 7) % 23));
++        }
++    };
++    var data_len: usize = 0;
++    for (0..count) |i| data_len += Layout.len(i);
++    try std.testing.expect(data_len > Runtime.block_gather_size);
++
++    var tmp = std.testing.tmpDir(.{});
++    defer tmp.cleanup();
++    const disk_len = data_len + 3 * sector_size;
++    const zeros = try allocator.alloc(u8, disk_len);
++    defer allocator.free(zeros);
++    @memset(zeros, 0);
++    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "disk.bin", .data = zeros });
++    const file = try tmp.dir.openFile(std.testing.io, "disk.bin", .{ .mode = .read_write });
++    const blocks = try allocator.alloc(BlockBackend, 1);
++    blocks[0] = .{ .file = file, .size = disk_len, .writable = true };
++    var runtime = Runtime{
++        .allocator = allocator,
++        .io = std.testing.io,
++        .blocks = blocks,
++        .ninep_backends = defaultNinePBackends(std.testing.io, &.{}),
++    };
++    defer runtime.deinit();
++    var queue = devices.VirtioDevice.Queue{
++        .ready = 1,
++        .num = 256,
++        .desc_addr = base,
++        .avail_addr = base + 0x1000,
++        .used_addr = base + 0x2000,
++    };
++    var low: [16]u8 = @splat(0);
++    const ram = try allocator.alloc(u8, 0x4000 + 2 * data_len);
++    defer allocator.free(ram);
++    @memset(ram, 0);
++    var mem = memory.MachineMemory{ .low_ram = &low, .ram = ram };
++    const data = ram[0x4000..][0..2 * data_len];
++
++    // Later segments lie earlier in memory; `next` is not `index + 1`.
++    const chain = struct {
++        fn write(m: *memory.MachineMemory, q: devices.VirtioDevice.Queue, total: usize, flags: u16) !void {
++            try writeDesc(m, q, 0, .{ .addr = boot.ram_base_addr + 0x3000, .len = 16, .flags = virtq.desc_f_next, .next = 255 });
++            var end: u64 = boot.ram_base_addr + 0x4000 + total;
++            for (0..count) |i| {
++                const n = Layout.len(i);
++                end -= n;
++                try writeDesc(m, q, @intCast(255 - i), .{ .addr = end, .len = n, .flags = virtq.desc_f_next | flags, .next = @intCast(254 - i) });
++            }
++            try writeDesc(m, q, 1, .{ .addr = boot.ram_base_addr + 0x3100, .len = 1, .flags = virtq.desc_f_write, .next = 0 });
++        }
++    }.write;
++
++    var random = std.Random.DefaultPrng.init(42);
++    const expected = try allocator.alloc(u8, data_len);
++    defer allocator.free(expected);
++    random.random().bytes(expected);
++
++    try chain(&mem, queue, data_len, 0);
++    {
++        var from: usize = 0;
++        var to: usize = data_len;
++        for (0..count) |i| {
++            const n = Layout.len(i);
++            to -= n;
++            @memcpy(data[to..][0..n], expected[from..][0..n]);
++            from += n;
++        }
++    }
++    try std.testing.expect(try runtime.writeChainToBlock(&mem, &queue, 0, &blocks[0], 2, data_len, count + 2));
++    const written = try allocator.alloc(u8, disk_len);
++    defer allocator.free(written);
++    try std.testing.expectEqual(disk_len, try file.readPositionalAll(std.testing.io, written, 0));
++    try std.testing.expectEqualSlices(u8, expected, written[2 * sector_size ..][0..data_len]);
++    for (written[0 .. 2 * sector_size]) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
++    for (written[2 * sector_size + data_len ..]) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
++
++    @memset(data, 0xee);
++    try mem.writeInt(u8, base + 0x3100, 0xff);
++    try chain(&mem, queue, data_len, virtq.desc_f_write);
++    try std.testing.expect(try runtime.copyBlockReadToChain(&mem, &queue, 0, &blocks[0], 2, data_len, data_len + 1, count + 2));
++    try std.testing.expectEqual(@as(u8, virtio_blk_s_ok), try mem.readInt(u8, base + 0x3100, .read));
++    var at: usize = 0;
++    var end: usize = data_len;
++    for (0..count) |i| {
++        const n = Layout.len(i);
++        end -= n;
++        try std.testing.expectEqualSlices(u8, expected[at..][0..n], data[end..][0..n]);
++        at += n;
++    }
++    for (data[data_len..]) |byte| try std.testing.expectEqual(@as(u8, 0xee), byte);
++
++    // Past the end of the disk: an error status, nothing written.
++    try std.testing.expect(!try runtime.copyBlockReadToChain(&mem, &queue, 0, &blocks[0], 4, data_len, data_len + 1, count + 2));
++    try std.testing.expectEqual(@as(u8, virtio_blk_s_ioerr), try mem.readInt(u8, base + 0x3100, .read));
++    try chain(&mem, queue, data_len, 0);
++    try std.testing.expect(!try runtime.writeChainToBlock(&mem, &queue, 0, &blocks[0], 4, data_len, count + 2));
+ }
+ 
+ test "a write to a read-only disk fails, the machine goes on" {
+--- a/src/tinyarm/wasm_allocator.zig
++++ b/src/tinyarm/wasm_allocator.zig
+@@ -15,6 +15,8 @@
+ const huge_threshold: usize = 256 * 1024;
+ const max_usize = math.maxInt(usize);
+ const bigpage_count = max_usize / page_size;
++/// `initial_memory` of the web build (build.zig): the program's own data, nothing is above it.
++const declared_pages = 32 * 1024 * 1024 / page_size;
+ const min_class = math.log2(math.ceilPowerOfTwoAssert(usize, 1 + @sizeOf(usize)));
+ const size_class_count = math.log2(page_size) - min_class;
+ const big_size_class_count = math.log2(bigpage_count) + 1;
+@@ -30,6 +32,9 @@
+     frees: [size_class_count]usize = @splat(0),
+     big_frees: [big_size_class_count]usize = @splat(0),
+     huge_frees: [32]HugeFree = @splat(.{}),
++    /// Pages the host gave beyond `declared_pages`: from `given_next` to `given_end` unused.
++    given_next: usize = 0,
++    given_end: usize = 0,
+ };
+ 
+ inline fn isHuge(len: usize, alignment: Alignment) bool {
+@@ -72,17 +77,28 @@
+     return .{ .slot_size = slot_size, .class = class };
+ }
+ 
++/// Called with the lock held. A host that gives all of the memory at the start has it for free
++/// until it is touched; WebKit before iOS 27 writes the zeros of what memory.grow adds, so a
++/// machine with 512 MiB took 512 MiB from its first second on.
+ fn allocBigPages(pages: usize) ?usize {
+     if (pages == 0) return null;
++    if (state.given_end == 0) {
++        state.given_next = declared_pages;
++        state.given_end = @max(@wasmMemorySize(0), declared_pages);
++    }
++    if (state.given_end - state.given_next >= pages) {
++        const page = state.given_next;
++        state.given_next += pages;
++        return page * page_size;
++    }
+     const page_index = @wasmMemoryGrow(0, pages);
+     if (page_index < 0) return null;
+     const idx: usize = @intCast(page_index);
+     return math.mul(usize, idx, page_size) catch null;
+ }
+ 
+-/// `len` zeroed bytes, freed through `allocator`. Pages straight from
+-/// memory.grow are zero and cost the host nothing until they are touched, so
+-/// only recycled ones are cleared.
++/// `len` zeroed bytes, freed through `allocator`. New pages are zero and cost
++/// the host nothing until they are touched, so only recycled ones are cleared.
+ pub fn allocZeroed(len: usize) Allocator.Error![]u8 {
+     std.debug.assert(isHuge(len, .@"1"));
+     const pages = exactPages(len) orelse return error.OutOfMemory;
+--- a/src/tinyarm/wasm_jit/compiler.zig
++++ b/src/tinyarm/wasm_jit/compiler.zig
+@@ -32,6 +32,11 @@
+ pub const meta_has_br: u32 = 1 << 28;
+ pub const meta_has_blr: u32 = 1 << 29;
+ 
++comptime {
++    if (@offsetOf(aarch64_cpu.Cpu, "regs") != 0) @compileError(std.fmt.comptimePrint("registers at {d}, vregs {d}, sp {d}", .{ @offsetOf(aarch64_cpu.Cpu, "regs"), @offsetOf(aarch64_cpu.Cpu, "vregs"), @offsetOf(aarch64_cpu.Cpu, "sp") }));
++    if (@offsetOf(aarch64_cpu.Cpu, "vregs") > 2048) @compileError("vector registers must be near");
++}
++
+ const off_cpu_pc: u32 = @offsetOf(aarch64_cpu.Cpu, "pc");
+ const off_cpu_regs: u32 = @offsetOf(aarch64_cpu.Cpu, "regs");
+ const off_cpu_sp: u32 = @offsetOf(aarch64_cpu.Cpu, "sp");
+@@ -231,8 +236,9 @@
+     pub const l_vpage: u32 = 33;
+     pub const l_hoist_tag0: u32 = 34;
+     pub const l_hoist_tag1: u32 = 35;
+-    pub const first_dyn_i64: u32 = 36;
+-    pub const n_fixed_i64: u32 = 12;
++    pub const l_base: u32 = 36;
++    pub const first_dyn_i64: u32 = 37;
++    pub const n_fixed_i64: u32 = 13;
+ 
+     buf: W.Buf,
+     entry_pc: u64 = 0,
+@@ -1314,6 +1320,13 @@
+         }
+     }
+ 
++    /// Leaves the region. `chain`: on to the region at `l_npc` (branch_miss).
++    pub fn brExit(self: *EmitCtx, chain: bool) void {
++        const b = &self.buf;
++        if (!chain) b.cold();
++        b.br(b.nest - self.exit_base);
++    }
++
+     pub fn emitSpillAll(self: *EmitCtx) void {
+         self.materializeFlags();
+         self.emitSpillRegsOnly();
+@@ -1364,11 +1377,11 @@
+         const b = &self.buf;
+         self.emitMaterializeDirtySha1ScalarCold();
+         self.emitEnsureFlagsMaterializedCold();
+-        b.u64Const(pc);
++        b.pcConst(pc);
+         b.localSet(l_npc);
+         b.u32Const(rt.ExitReason.step_one);
+         b.localSet(l_exit_reason);
+-        b.br(b.nest - self.exit_base);
++        self.brExit(false);
+     }
+ 
+     /// Branch cleanly to the function's ONE shared `$exit` epilogue with
+@@ -1377,14 +1390,14 @@
+         const b = &self.buf;
+         self.emitMaterializeDirtySha1ScalarCold();
+         self.emitEnsureFlagsMaterializedCold();
+-        b.u64Const(pc);
++        b.pcConst(pc);
+         b.localSet(l_npc);
+         b.u32Const(rt.ExitReason.fault);
+         b.localSet(l_exit_reason);
+         b.localGet(p_jit);
+         b.i32Const(1);
+         b.i32Store(2, off_jit_faulted);
+-        b.br(b.nest - self.exit_base);
++        self.brExit(false);
+     }
+ 
+     /// Compact fault exit when `helperLoadSlow`/`helperStoreSlow`/`helper*Slow`
+@@ -1393,11 +1406,11 @@
+         const b = &self.buf;
+         self.emitMaterializeDirtySha1ScalarCold();
+         self.emitEnsureFlagsMaterializedCold();
+-        b.u64Const(pc);
++        b.pcConst(pc);
+         b.localSet(l_npc);
+         b.u32Const(rt.ExitReason.fault);
+         b.localSet(l_exit_reason);
+-        b.br(b.nest - self.exit_base);
++        self.brExit(false);
+     }
+ 
+     /// Ultra-compact leaf-function SoftTLB miss exit (~16 bytes, ZERO `call_indirect`!).
+@@ -1406,7 +1419,7 @@
+         const b = &self.buf;
+         self.emitMaterializeDirtySha1ScalarCold();
+         self.emitEnsureFlagsMaterializedCold();
+-        b.u64Const(pc);
++        b.pcConst(pc);
+         b.localSet(l_npc);
+         b.localGet(p_jit);
+         b.localGet(l_va);
+@@ -1416,7 +1429,7 @@
+         else
+             (if (is_write) rt.ExitReason.tlb_miss_w else rt.ExitReason.tlb_miss_r));
+         b.localSet(l_exit_reason);
+-        b.br(b.nest - self.exit_base);
++        self.brExit(false);
+     }
+ 
+     /// Branch cleanly to the function's ONE shared `$exit` epilogue with
+@@ -1424,7 +1437,7 @@
+     pub fn emitSmpSyncExit(self: *EmitCtx, next_pc: u64) void {
+         const b = &self.buf;
+         self.emitEnsureFlagsMaterializedCold();
+-        b.u64Const(next_pc);
++        b.pcConst(next_pc);
+         b.localSet(l_npc);
+         b.u32Const(rt.ExitReason.smp_event);
+         b.localSet(l_exit_reason);
+@@ -1432,7 +1445,7 @@
+         b.i32Const(1);
+         b.i32Sub();
+         b.localSet(p_budget);
+-        b.br(b.nest - self.exit_base);
++        self.brExit(false);
+     }
+ 
+     pub const FlagSnapshot = struct {
+@@ -1469,7 +1482,7 @@
+         self.emitSpillRegsOnly();
+         b.localGet(p_cpu);
+         b.localGet(p_mem);
+-        b.u64Const(pc);
++        b.pcConst(pc);
+         b.u32Const(insn);
+         b.u32Const(self.helpers.step_one);
+         b.callIndirect(W.TypeIdx.step_one);
+@@ -2733,6 +2746,7 @@
+         b.u32Const(rt.ExitReason.branch_miss);
+         b.i32Eq();
+         b.i32And();
++        b.likely();
+         b.if_(.void);
+ 
+         // l_t32_0 = jit + (xferSetIndex(l_npc) << 6) via Fibonacci multiplicative hash (4-way 64B set, 7 ops)
+@@ -2747,6 +2761,8 @@
+         b.u32Const(@intCast(rt.xfer_mask << 6));
+         b.i32And();
+         b.i32Add();
++        b.u32Const(off_jit_xfer);
++        b.i32Add();
+         b.localSet(EmitCtx.l_t32_0);
+ 
+         // l_t32_1 = jit.xfer_gen_{el0,el1} | mode_bits (EL1 kernel xfer survives TTBR0_EL1 switches!)
+@@ -2763,7 +2779,7 @@
+         b.localSet(EmitCtx.l_t32_2);
+ 
+         inline for (0..rt.xfer_ways) |w| {
+-            const base_off: u32 = off_jit_xfer + @as(u32, @intCast(w * 16));
++            const base_off: u32 = @as(u32, @intCast(w * 16));
+             if (w > 0) b.else_();
+             b.localGet(EmitCtx.l_t32_0);
+             b.i64Load(3, base_off);
+@@ -2774,6 +2790,7 @@
+             b.localGet(EmitCtx.l_t32_1);
+             b.i32Eq();
+             b.i32And();
++            if (w == 0) b.likely();
+             b.if_(.void);
+             b.localGet(EmitCtx.l_t32_0);
+             b.i32Load(2, base_off + 8);
+@@ -2784,6 +2801,7 @@
+         }
+ 
+         b.localGet(EmitCtx.l_t32_2);
++        b.likely();
+         b.if_(.void);
+         b.localGet(EmitCtx.p_cpu);
+         b.localGet(EmitCtx.p_mem);
+@@ -2813,7 +2831,7 @@
+     b.localGet(EmitCtx.l_npc);
+     b.i64Store(3, off_jit_exit_pc);
+     b.localGet(EmitCtx.p_jit);
+-    b.u64Const(ctx.entry_pc);
++    b.pcConst(ctx.entry_pc);
+     b.i64Store(3, off_jit_fault_entry_pc);
+ 
+     b.localGet(EmitCtx.p_budget);
+@@ -2940,11 +2958,11 @@
+ fn emitExternalExit(ctx: *EmitCtx, target_pc: u64) void {
+     const b = &ctx.buf;
+     ctx.emitEnsureFlagsMaterializedCold();
+-    b.u64Const(target_pc);
++    b.pcConst(target_pc);
+     b.localSet(EmitCtx.l_npc);
+     b.u32Const(rt.ExitReason.branch_miss);
+     b.localSet(EmitCtx.l_exit_reason);
+-    b.br(b.nest - ctx.exit_base);
++    ctx.brExit(true);
+ }
+ 
+ /// Emit an intra-module direct `return_call` (`0x12`) from the current cluster
+@@ -2971,11 +2989,11 @@
+     b.returnCall(c2);
+     b.else_();
+     ctx.emitEnsureFlagsMaterializedCold();
+-    b.u64Const(target_pc);
++    b.pcConst(target_pc);
+     b.localSet(EmitCtx.l_npc);
+     b.u32Const(rt.ExitReason.budget);
+     b.localSet(EmitCtx.l_exit_reason);
+-    b.br(b.nest - ctx.exit_base);
++    ctx.brExit(false);
+     b.end();
+ }
+ 
+@@ -3132,7 +3150,7 @@
+             },
+             .set_lr => {
+                 same_run = 0;
+-                b.u64Const(e.pc);
++                b.pcConst(e.pc);
+                 ctx.setX(30);
+                 i += 1;
+             },
+@@ -3179,6 +3197,14 @@
+ /// Compile a multi-block region starting at `entry_pc` into `jit.emit_buf`.
+ /// Uses Shape B for standalone self-loops and multi-function SCC clusters with
+ /// direct intra-module `return_call` (`0x12`) for multi-block regions!
++/// A code word the region depends on. While recording, every word looked at is
++/// noted: a library region is used only where all of them are the same.
++fn fetchW(cpu: *aarch64_cpu.Cpu, mem: *memory.MachineMemory, pc: u64) @TypeOf(cpu.fetchCodeWordNoFault(mem, pc)) {
++    const f = cpu.fetchCodeWordNoFault(mem, pc) orelse return null;
++    if (cpu.wasm_jit) |wj| if (wj.rec_on) wj.noteRecWord(pc, f.insn);
++    return f;
++}
++
+ pub fn compileRegion(
+     jit: *rt.WasmJit,
+     cpu: *aarch64_cpu.Cpu,
+@@ -3294,7 +3320,7 @@
+         while (b_len < max_block_insns and num_insns < max_region_insns) {
+             // Stop before crossing into an existing block header (except on insn 0)
+             if (b_len > 0 and findBlock(blocks[0..num_blocks], cur_pc) >= 0) break;
+-            const fetched = cpu.fetchCodeWordNoFault(mem, cur_pc) orelse break;
++            const fetched = fetchW(cpu, mem, cur_pc) orelse break;
+             if (!recordCodePage(&vpages, &paddrs, &paddr_count, cur_pc & ~@as(u64, 0xfff), fetched.paddr_base)) break;
+             const word = fetched.insn;
+ 
+@@ -3311,7 +3337,7 @@
+                     var leaf_ok = false;
+                     var lpc = t.taken_pc;
+                     while (leaf_len < 24) {
+-                        const lf = cpu.fetchCodeWordNoFault(mem, lpc) orelse break;
++                        const lf = fetchW(cpu, mem, lpc) orelse break;
+                         const lvpage = lpc & ~@as(u64, 0xfff);
+                         var seen_pa = false;
+                         for (0..leaf_paddr_cnt) |pi| {
+@@ -3379,7 +3405,7 @@
+                                 sk_ok = false;
+                                 break;
+                             }
+-                            const sf = cpu.fetchCodeWordNoFault(mem, spc) orelse {
++                            const sf = fetchW(cpu, mem, spc) orelse {
+                                 sk_ok = false;
+                                 break;
+                             };
+@@ -4216,6 +4242,13 @@
+         }
+     }
+ 
++    if (jit.rec_on) {
++        ctx.buf.pic = true;
++        ctx.buf.pic_entry = entry_pc;
++        ctx.buf.base_loc = EmitCtx.l_base;
++        ctx.buf.rel_func = &jit.rec_rel_func;
++        ctx.buf.rel_base = &jit.rec_rel_base;
++    }
+     const shared_mem = (jit.caps & rt.cap_shared_mem) != 0;
+     const code_sec_pos = ctx.buf.beginMultiModule(shared_mem, 512, 65536, 1, @intCast(cl_info.nc));
+ 
+@@ -4227,6 +4260,10 @@
+     ctx.buf.finishMultiModule(code_sec_pos);
+ 
+     if (ctx.buf.overflow) return null;
++    if (jit.rec_on) {
++        jit.rec_rel_func_len = ctx.buf.rel_func_len;
++        jit.rec_rel_base_len = ctx.buf.rel_base_len;
++    }
+     // Register enterable blocks across EVERY cluster!
+     // Natural loops register ONLY `pos == 0` (plus `peel_pos` if peeled);
+     // other clusters register all non-`single_pred_fwd` blocks.
+@@ -4654,6 +4691,8 @@
+     b.return_();
+     b.end();
+ 
++    b.loadPicBase(EmitCtx.p_jit, @offsetOf(rt.WasmJit, "lib_bases"));
++
+     // Unpack entry dispatch_id / pos from bits 30..24 of p_budget (skipped for single-entry natural loops)!
+     const need_bb = (cur_cluster == 0 and cl_info.multi) or (k >= 2 and (!layout.natural or layout.peel_pos > 0));
+     if (need_bb) {
+@@ -5315,11 +5354,11 @@
+                 // Cold budget/SMP safepoint exit outside `$L`
+                 _ = ctx.emitKnownBranchFlagsIfAny(blk.term, blk.cond, true);
+                 ctx.emitEnsureFlagsMaterializedCold();
+-                b.u64Const(blk.taken_pc);
++                b.pcConst(blk.taken_pc);
+                 b.localSet(EmitCtx.l_npc);
+                 b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+                 b.localSet(EmitCtx.l_exit_reason);
+-                b.br(b.nest - ctx.exit_base);
++                ctx.brExit(false);
+                 continue;
+             } else if (is_cond_term and fall_is_hdr and taken_is_out) {
+                 // Case L2: e.g. `cbz x2, exit; fall -> loop_hdr` -> ONE `br_if $L` at loop bottom!
+@@ -5345,11 +5384,11 @@
+                 closed_loop_in_latch = true;
+ 
+                 ctx.emitEnsureFlagsMaterializedCold();
+-                b.u64Const(blk.fall_pc);
++                b.pcConst(blk.fall_pc);
+                 b.localSet(EmitCtx.l_npc);
+                 b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+                 b.localSet(EmitCtx.l_exit_reason);
+-                b.br(b.nest - ctx.exit_base);
++                ctx.brExit(false);
+                 continue;
+             } else if ((blk.term == .fallthrough and fall_is_hdr) or (blk.term == .branch_uncond and taken_is_hdr)) {
+                 // Case L3: Unconditional back-edge at bottom of `loop $L`!
+@@ -5368,11 +5407,11 @@
+                 closed_loop_in_latch = true;
+ 
+                 ctx.emitEnsureFlagsMaterializedCold();
+-                b.u64Const(loop_pc);
++                b.pcConst(loop_pc);
+                 b.localSet(EmitCtx.l_npc);
+                 b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+                 b.localSet(EmitCtx.l_exit_reason);
+-                b.br(b.nest - ctx.exit_base);
++                ctx.brExit(false);
+                 continue;
+             }
+         }
+@@ -5608,11 +5647,11 @@
+         b.i32Const(0);
+         b.i32LeS();
+         b.if_(.void);
+-        b.u64Const(blk.pc);
++        b.pcConst(blk.pc);
+         b.localSet(EmitCtx.l_npc);
+         b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+         b.localSet(EmitCtx.l_exit_reason);
+-        b.br(b.nest - ctx.exit_base);
++        ctx.brExit(false);
+         b.end();
+ 
+         b.br(b.nest - fast_nest);
+@@ -5846,11 +5885,11 @@
+         ctx.flag_state = .sub64;
+         ctx.flag_imm = null;
+         ctx.materializeFlags();
+-        b.u64Const(blk.pc);
++        b.pcConst(blk.pc);
+         b.localSet(EmitCtx.l_npc);
+         b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+         b.localSet(EmitCtx.l_exit_reason);
+-        b.br(b.nest - ctx.exit_base);
++        ctx.brExit(false);
+         b.end();
+ 
+         b.br(b.nest - fast_nest);
+@@ -5881,10 +5920,12 @@
+ /// Peek a standard 4-instruction AArch64 PLT stub (`adrp x16; ldr x17, [x16, #off];
+ /// add x16, x16, #off; br x17`) and return its currently resolved GOT target PC.
+ fn resolvePltGotTarget(cpu: *aarch64_cpu.Cpu, mem: *memory.MachineMemory, stub_pc: u64) ?u64 {
+-    const f0 = cpu.fetchCodeWordNoFault(mem, stub_pc) orelse return null;
+-    const f1 = cpu.fetchCodeWordNoFault(mem, stub_pc +% 4) orelse return null;
+-    const f2 = cpu.fetchCodeWordNoFault(mem, stub_pc +% 8) orelse return null;
+-    const f3 = cpu.fetchCodeWordNoFault(mem, stub_pc +% 12) orelse return null;
++    // Where a library is mapped is not in the code words.
++    if (cpu.wasm_jit) |wj| if (wj.rec_on) return null;
++    const f0 = fetchW(cpu, mem, stub_pc) orelse return null;
++    const f1 = fetchW(cpu, mem, stub_pc +% 4) orelse return null;
++    const f2 = fetchW(cpu, mem, stub_pc +% 8) orelse return null;
++    const f3 = fetchW(cpu, mem, stub_pc +% 12) orelse return null;
+     const w0 = f0.insn;
+     const w1 = f1.insn;
+     const w2 = f2.insn;
+@@ -5908,7 +5949,7 @@
+     const host_page = cpu.translateDataPageFast(mem, got_va, .read) orelse return null;
+     const got_target = std.mem.readInt(u64, host_page[got_off..][0..8], .little);
+     if (got_target == 0 or (got_target & 3) != 0 or absDiff(got_target, stub_pc) <= 4096) return null;
+-    if (cpu.fetchCodeWordNoFault(mem, got_target) == null) return null;
++    if (fetchW(cpu, mem, got_target) == null) return null;
+     return got_target;
+ }
+ 
+@@ -5925,7 +5966,7 @@
+ ) bool {
+     var pc = target_pc;
+     for (0..20) |_| {
+-        const f = cpu.fetchCodeWordNoFault(mem, pc) orelse return false;
++        const f = fetchW(cpu, mem, pc) orelse return false;
+         const w = f.insn;
+         if (w == 0xd65f_03c0) return true; // RET X30
+         // Reject stack-frame setup (`stp x29, x30, [sp, ...]`) or any write to X30.
+@@ -6184,11 +6225,11 @@
+     b.i32Const(0);
+     b.i32LeS();
+     b.if_(.void);
+-    b.u64Const(blk_pc);
++    b.pcConst(blk_pc);
+     b.localSet(EmitCtx.l_npc);
+     b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+     b.localSet(EmitCtx.l_exit_reason);
+-    b.br(b.nest - ctx.exit_base);
++    ctx.brExit(false);
+     b.end();
+ 
+     b.br(b.nest - fast_nest);
+@@ -6498,11 +6539,11 @@
+                 b.i32Const(0);
+                 b.i32LeS();
+                 b.if_(.void);
+-                b.u64Const(blk.pc);
++                b.pcConst(blk.pc);
+                 b.localSet(EmitCtx.l_npc);
+                 b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+                 b.localSet(EmitCtx.l_exit_reason);
+-                b.br(b.nest - ctx.exit_base);
++                ctx.brExit(false);
+                 b.end();
+ 
+                 b.br(b.nest - fast_nest);
+@@ -6703,11 +6744,11 @@
+                 b.i32Const(0);
+                 b.i32LeS();
+                 b.if_(.void);
+-                b.u64Const(blk.pc);
++                b.pcConst(blk.pc);
+                 b.localSet(EmitCtx.l_npc);
+                 b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+                 b.localSet(EmitCtx.l_exit_reason);
+-                b.br(b.nest - ctx.exit_base);
++                ctx.brExit(false);
+                 b.end();
+ 
+                 b.br(b.nest - fast_nest);
+@@ -6867,11 +6908,11 @@
+                 b.i32Const(0);
+                 b.i32LeS();
+                 b.if_(.void);
+-                b.u64Const(blk.pc);
++                b.pcConst(blk.pc);
+                 b.localSet(EmitCtx.l_npc);
+                 b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+                 b.localSet(EmitCtx.l_exit_reason);
+-                b.br(b.nest - ctx.exit_base);
++                ctx.brExit(false);
+                 b.end();
+ 
+                 b.br(b.nest - fast_nest);
+@@ -7236,11 +7277,11 @@
+         b.i32GtS();
+         b.brIf(b.nest - loop_nest);
+         ctx.emitEnsureFlagsMaterializedCold();
+-        b.u64Const(blk.taken_pc);
++        b.pcConst(blk.taken_pc);
+         b.localSet(EmitCtx.l_npc);
+         b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+         b.localSet(EmitCtx.l_exit_reason);
+-        b.br(b.nest - ctx.exit_base);
++        ctx.brExit(false);
+         b.end(); // $L
+     } else {
+         // Split single-latch conditional self-loop:
+@@ -7266,11 +7307,11 @@
+ 
+         // Cold budget/SMP safepoint exit
+         ctx.emitEnsureFlagsMaterializedCold();
+-        b.u64Const(blk.taken_pc);
++        b.pcConst(blk.taken_pc);
+         b.localSet(EmitCtx.l_npc);
+         b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+         b.localSet(EmitCtx.l_exit_reason);
+-        b.br(b.nest - ctx.exit_base);
++        ctx.brExit(false);
+         b.end(); // $L
+         b.end(); // $fall
+ 
+@@ -7321,6 +7362,8 @@
+         b.u32Const(@intCast(rt.xfer_mask << 6));
+         b.i32And();
+         b.i32Add();
++        b.u32Const(off_jit_xfer);
++        b.i32Add();
+         b.localSet(EmitCtx.l_t32_0);
+ 
+         // Compute exact target `el_gen = xfer_gen_{el0,el1} | target_mode_bits` matching `WasmJit.currentModeBits`!
+@@ -7373,7 +7416,7 @@
+         b.localSet(EmitCtx.l_t32_2);
+ 
+         inline for (0..rt.xfer_ways) |w| {
+-            const base_off: u32 = off_jit_xfer + @as(u32, @intCast(w * 16));
++            const base_off: u32 = @as(u32, @intCast(w * 16));
+             if (w > 0) b.else_();
+             b.localGet(EmitCtx.l_t32_0);
+             b.i64Load(3, base_off);
+@@ -7423,7 +7466,7 @@
+     b.localGet(EmitCtx.l_npc);
+     b.i64Store(3, off_jit_exit_pc);
+     b.localGet(EmitCtx.p_jit);
+-    b.u64Const(ctx.entry_pc);
++    b.pcConst(ctx.entry_pc);
+     b.i64Store(3, off_jit_fault_entry_pc);
+     b.localGet(EmitCtx.p_budget);
+     b.return_();
+@@ -7466,7 +7509,7 @@
+ 
+         // elr_el1 = pc + 4
+         b.localGet(EmitCtx.p_cpu);
+-        b.u64Const(pc +% 4);
++        b.pcConst(pc +% 4);
+         b.i64Store(3, off_cpu_elr_el1);
+ 
+         // spsr_el1 = cpu.nzcv | (cpu.dit << 24) | (cpu.daif & 0x3c0) | 0
+@@ -7683,7 +7726,7 @@
+         .fallthrough => emitSingleTargetEdge(ctx, blk.fall_bb, blk.fall_pc, cl_info, cur_cluster),
+         .branch_uncond => emitSingleTargetEdge(ctx, blk.taken_bb, blk.taken_pc, cl_info, cur_cluster),
+         .branch_link => {
+-            b.u64Const(blk.fall_pc);
++            b.pcConst(blk.fall_pc);
+             ctx.setX(30);
+             emitExternalExit(ctx, blk.taken_pc);
+         },
+@@ -7702,13 +7745,13 @@
+         .branch_reg => {
+             emitLoadBranchRegTarget(ctx, blk.reg);
+             if (blk.cond == 1) { // BLR writes X30 AFTER reading Xn
+-                b.u64Const(blk.fall_pc);
++                b.pcConst(blk.fall_pc);
+                 ctx.setX(30);
+             }
+             ctx.emitEnsureFlagsMaterializedCold();
+             b.u32Const(rt.ExitReason.branch_miss);
+             b.localSet(EmitCtx.l_exit_reason);
+-            b.br(b.nest - ctx.exit_base);
++            ctx.brExit(true);
+         },
+         .exit_step => {
+             const term_e = entries[blk.insn_start + blk.insn_len - 1];
+@@ -7769,11 +7812,11 @@
+         b.else_();
+         // Cold exit to runChunk ALWAYS materializes exact architectural NZCV!
+         ctx.emitEnsureFlagsMaterializedCold();
+-        b.u64Const(target_pc);
++        b.pcConst(target_pc);
+         b.localSet(EmitCtx.l_npc);
+         b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+         b.localSet(EmitCtx.l_exit_reason);
+-        b.br(b.nest - ctx.exit_base);
++        ctx.brExit(false);
+         b.end();
+     } else {
+         if (cfl.single_pred_fwd[target_pos]) {
+@@ -7804,7 +7847,7 @@
+ ) void {
+     const b = &ctx.buf;
+     b.localGet(EmitCtx.l_npc);
+-    b.u64Const(target_pc);
++    b.pcConst(target_pc);
+     b.i64Eq();
+     b.if_(.void);
+     if (target_pos > cur_pos) {
+@@ -7820,7 +7863,7 @@
+         b.else_();
+         b.u32Const(if (ctx.smp_active) rt.ExitReason.smp_event else rt.ExitReason.budget);
+         b.localSet(EmitCtx.l_exit_reason);
+-        b.br(b.nest - ctx.exit_base);
++        ctx.brExit(false);
+         b.end();
+     }
+     b.end();
+@@ -7846,7 +7889,7 @@
+     }
+     const mid = cands.len / 2;
+     b.localGet(EmitCtx.l_npc);
+-    b.u64Const(cands[mid].pc);
++    b.pcConst(cands[mid].pc);
+     b.i64LtU();
+     b.if_(.void);
+     emitIndirectBinSearch(ctx, cands[0..mid], cur_pos, dispatch_nest, bb_nest);
+@@ -7877,7 +7920,7 @@
+         .fallthrough => emitInternalEdge(ctx, blk.fall_bb, blk.fall_pc, cur_pos, cl_info, cur_cluster, dispatch_nest, bb_nest, cfl, natural_no_bb, inner_loop_h, inner_loop_nest),
+         .branch_uncond => emitInternalEdge(ctx, blk.taken_bb, blk.taken_pc, cur_pos, cl_info, cur_cluster, dispatch_nest, bb_nest, cfl, natural_no_bb, inner_loop_h, inner_loop_nest),
+         .branch_link => {
+-            b.u64Const(blk.fall_pc);
++            b.pcConst(blk.fall_pc);
+             ctx.setX(30);
+             emitInternalEdge(ctx, blk.taken_bb, blk.taken_pc, cur_pos, cl_info, cur_cluster, dispatch_nest, bb_nest, cfl, natural_no_bb, inner_loop_h, inner_loop_nest);
+         },
+@@ -7902,7 +7945,7 @@
+         .branch_reg => {
+             emitLoadBranchRegTarget(ctx, blk.reg);
+             if (blk.cond == 1) {
+-                b.u64Const(blk.fall_pc);
++                b.pcConst(blk.fall_pc);
+                 ctx.setX(30);
+             }
+             ctx.emitEnsureFlagsMaterializedCold();
+@@ -7970,7 +8013,7 @@
+             }
+             b.u32Const(rt.ExitReason.branch_miss);
+             b.localSet(EmitCtx.l_exit_reason);
+-            b.br(b.nest - ctx.exit_base);
++            ctx.brExit(true);
+         },
+         .exit_step => {
+             const term_e = entries[blk.insn_start + blk.insn_len - 1];
+--- a/src/tinyarm/wasm_jit/emit_alu.zig
++++ b/src/tinyarm/wasm_jit/emit_alu.zig
+@@ -162,7 +162,7 @@
+         else
+             pc +% @as(u64, @bitCast(imm21_s));
+         if (rd != 31) {
+-            b.u64Const(target);
++            b.pcConst(target);
+             ctx.setX(rd);
+         }
+         return true;
+--- a/src/tinyarm/wasm_jit/emit_mem.zig
++++ b/src/tinyarm/wasm_jit/emit_mem.zig
+@@ -987,7 +987,7 @@
+         .head => {
+             const b = &ctx.buf;
+             if (p.is_const) {
+-                b.u64Const(@bitCast(p.head_off));
++                b.pcConst(@bitCast(p.head_off));
+             } else {
+                 ctx.getXOrSp(p.head_rn);
+                 if (p.head_off != 0) {
+@@ -1023,7 +1023,7 @@
+             b.i32Eqz();
+             b.if_(.void);
+             if (h.is_const) {
+-                b.u64Const(@bitCast(h.min_off));
++                b.pcConst(@bitCast(h.min_off));
+             } else {
+                 ctx.getXOrSp(h.rn);
+                 if (h.min_off != 0) {
+@@ -1439,7 +1439,7 @@
+     b.else_();
+     // Slow path: record pc in jit.exit_pc, call helperLoadSlow, check faulted ONLY here!
+     b.localGet(EmitCtx.p_jit);
+-    b.u64Const(pc);
++    b.pcConst(pc);
+     b.i64Store(3, off_exit_pc);
+     b.localGet(EmitCtx.p_cpu);
+     b.localGet(EmitCtx.p_mem);
+@@ -1680,7 +1680,7 @@
+     emitDirectStoreOp(b, size_log2, 0);
+     b.else_();
+     b.localGet(EmitCtx.p_jit);
+-    b.u64Const(pc);
++    b.pcConst(pc);
+     b.i64Store(3, off_exit_pc);
+     b.localGet(EmitCtx.p_cpu);
+     b.localGet(EmitCtx.p_mem);
+@@ -2191,7 +2191,7 @@
+     ctx.setV(vt);
+     b.else_();
+     b.localGet(EmitCtx.p_jit);
+-    b.u64Const(pc);
++    b.pcConst(pc);
+     b.i64Store(3, off_exit_pc);
+     b.localGet(EmitCtx.p_cpu);
+     b.localGet(EmitCtx.p_mem);
+@@ -2253,7 +2253,7 @@
+     ctx.setV(vt);
+     b.else_();
+     b.localGet(EmitCtx.p_jit);
+-    b.u64Const(pc);
++    b.pcConst(pc);
+     b.i64Store(3, off_exit_pc);
+     b.localGet(EmitCtx.p_cpu);
+     b.localGet(EmitCtx.p_mem);
+@@ -2307,7 +2307,7 @@
+     b.v128StoreLane(size, 0, 0, 0);
+     b.else_();
+     b.localGet(EmitCtx.p_jit);
+-    b.u64Const(pc);
++    b.pcConst(pc);
+     b.i64Store(3, off_exit_pc);
+     b.localGet(EmitCtx.p_cpu);
+     b.localGet(EmitCtx.p_mem);
+@@ -2380,7 +2380,7 @@
+     ctx.getV(vt);
+     b.v128Store(4, off_temp_v128);
+     b.localGet(EmitCtx.p_jit);
+-    b.u64Const(pc);
++    b.pcConst(pc);
+     b.i64Store(3, off_exit_pc);
+     b.localGet(EmitCtx.p_cpu);
+     b.localGet(EmitCtx.p_mem);
+@@ -2837,7 +2837,7 @@
+         if (is_vec and opc == 3) return false;
+         if (is_vec and !ctx.has_simd) return false;
+ 
+-        b.u64Const(target);
++        b.pcConst(target);
+         b.localSet(EmitCtx.l_va);
+ 
+         if (is_vec) {
+@@ -3035,7 +3035,7 @@
+                 if (is_load) {
+                     // Page-crossing LDP Q: read both halves via ld128_slow before committing rt1/rt2!
+                     b.localGet(EmitCtx.p_jit);
+-                    b.u64Const(pc);
++                    b.pcConst(pc);
+                     b.i64Store(3, off_exit_pc);
+                     b.localGet(EmitCtx.p_cpu);
+                     b.localGet(EmitCtx.p_mem);
+@@ -3083,7 +3083,7 @@
+                     ctx.getV(rt2);
+                     b.v128Store(4, off_temp_v128 + 16);
+                     b.localGet(EmitCtx.p_jit);
+-                    b.u64Const(pc);
++                    b.pcConst(pc);
+                     b.i64Store(3, off_exit_pc);
+                     b.localGet(EmitCtx.p_cpu);
+                     b.localGet(EmitCtx.p_mem);
+@@ -3164,7 +3164,7 @@
+                 if (is_load) {
+                     // Page-crossing LDP S/D: load both lanes via load_slow before committing rt1/rt2!
+                     b.localGet(EmitCtx.p_jit);
+-                    b.u64Const(pc);
++                    b.pcConst(pc);
+                     b.i64Store(3, off_exit_pc);
+                     b.localGet(EmitCtx.p_cpu);
+                     b.localGet(EmitCtx.p_mem);
+@@ -3213,7 +3213,7 @@
+                     b.i64x2ExtractLane(0);
+                     emitDirectStoreOp(b, sz, off_temp_v128 + elem_bytes);
+                     b.localGet(EmitCtx.p_jit);
+-                    b.u64Const(pc);
++                    b.pcConst(pc);
+                     b.i64Store(3, off_exit_pc);
+                     b.localGet(EmitCtx.p_cpu);
+                     b.localGet(EmitCtx.p_mem);
+@@ -3371,7 +3371,7 @@
+             // Load both words via load_slow (handles single-page SoftTLB fill AND page-crossing cleanly!).
+             // Neither rt1, rt2, nor rn is modified until BOTH words succeed with faulted == 0.
+             b.localGet(EmitCtx.p_jit);
+-            b.u64Const(pc);
++            b.pcConst(pc);
+             b.i64Store(3, off_exit_pc);
+             b.localGet(EmitCtx.p_cpu);
+             b.localGet(EmitCtx.p_mem);
+@@ -3437,7 +3437,7 @@
+             ctx.getX(rt2);
+             emitDirectStoreOp(b, sz, off_temp_v128 + elem_bytes);
+             b.localGet(EmitCtx.p_jit);
+-            b.u64Const(pc);
++            b.pcConst(pc);
+             b.i64Store(3, off_exit_pc);
+             b.localGet(EmitCtx.p_cpu);
+             b.localGet(EmitCtx.p_mem);
+--- a/src/tinyarm/wasm_jit/runtime.zig
++++ b/src/tinyarm/wasm_jit/runtime.zig
+@@ -347,11 +347,24 @@
+     extern "tinyarm_host" fn tinyarm_jit_init_slots(count: u32) i32;
+     extern "tinyarm_host" fn tinyarm_jit_compile(wasm_ptr: [*]const u8, wasm_len: u32, table_slot: u32) i32;
+     extern "tinyarm_host" fn tinyarm_jit_free(table_slot: u32) void;
++    /// Bytes of the code library's index, 0 = there is none.
++    extern "tinyarm_host" fn tinyarm_jit_lib_size() u32;
++    extern "tinyarm_host" fn tinyarm_jit_lib_read(ptr: [*]u8) void;
++    /// Puts the library's functions into this core's table; its first index, or -1.
++    extern "tinyarm_host" fn tinyarm_jit_lib_table() i32;
++    /// 1 = the host wants the regions compiled here (to make a library of them).
++    extern "tinyarm_host" fn tinyarm_jit_rec_enabled() u32;
++    extern "tinyarm_host" fn tinyarm_jit_record(ptr: [*]const u8, len: u32) void;
+ } else struct {
+     fn tinyarm_jit_caps() u32 { return 0; }
+     fn tinyarm_jit_init_slots(_: u32) i32 { return -1; }
+     fn tinyarm_jit_compile(_: [*]const u8, _: u32, _: u32) i32 { return -1; }
+     fn tinyarm_jit_free(_: u32) void {}
++    fn tinyarm_jit_lib_size() u32 { return 0; }
++    fn tinyarm_jit_lib_read(_: [*]u8) void {}
++    fn tinyarm_jit_lib_table() i32 { return -1; }
++    fn tinyarm_jit_rec_enabled() u32 { return 0; }
++    fn tinyarm_jit_record(_: [*]const u8, _: u32) void {}
+ };
+ 
+ pub const RegionFn = *const fn (*aarch64_cpu.Cpu, *memory.MachineMemory, *WasmJit, i32) callconv(.c) i32;
+@@ -504,6 +517,58 @@
+     }
+ }
+ 
++/// The code library: regions compiled before, position-independent, all in one
++/// Wasm module that every core has in its table from the start. Its index (one
++/// for all cores, in shared memory) says which guest code words each region was
++/// made from; it is used at any address where exactly these words are found.
++pub const lib_magic: u32 = 0x31424c54; // "TLB1"
++pub const lib_slots: u32 = 8192;
++pub const lib_max_regions: usize = 32768;
++/// Instructions a block of the library is interpreted before its region is installed.
++pub const lib_max_strikes = 32;
++pub const lib_threshold: u32 = 64;
++
++inline fn smpFence() void {
++    _ = @atomicRmw(u32, &lib_state, .Or, 0, .seq_cst);
++}
++const LibRegion = extern struct {
++    /// Runs of words: { delta from the entry, count, words... }; run 0 starts at the entry.
++    runs: u32,
++    run_count: u32,
++    entries: u32, // { delta, entry_pos } pairs
++    entry_count: u32,
++    prof_meta: u32,
++    flags: u32, // mode_bits | self loop << 8 | smp << 9
++    counts: u32, // insns | blocks << 16
++    page_off: u32, // of the entry
++};
++/// One block at which a region can be entered.
++const LibEntry = extern struct {
++    next: u32, // entry + 1 of the same key, 0 = last
++    region: u32,
++    delta: i32,
++    words: u32, // where the block's words are
++    word_count: u32, // from there to the end of the run
++    flags: u32, // as in the region, without the self loop
++};
++const LibIndex = extern struct {
++    magic: u32,
++    bytes: u32,
++    region_count: u32,
++    hash_bits: u32,
++    hash: u32, // u32 offsets into the index
++    regions: u32,
++    entries: u32,
++    _pad: u32,
++};
++var lib_state: u32 = 0; // 0 = not looked for, 1 = being read, 2 = there, 3 = none
++var lib_index: ?[*]const u32 = null;
++
++inline fn libKey(pc: u64, w0: u32, bits: u5) u32 {
++    const h = (w0 ^ (@as(u32, @truncate(pc & 0xfff)) *% 0x9e37_79b1)) *% 0x85eb_ca6b;
++    return (h ^ (h >> 15)) *% 0xc2b2_ae35 >> @intCast(32 - @as(u6, bits));
++}
++
+ pub const WasmJit = extern struct {
+     // Hot fields placed first in `extern struct` so `@offsetOf(WasmJit, "tlb_r") < 256`
+     // fits in ARM64 imm12 and 2-byte LEB128 (instead of Zig reordering `blocks`/`slots` ahead!).
+@@ -569,6 +634,35 @@
+     dirty_w_len: u32 = 0,
+     dirty_w_overflow: bool = false,
+ 
++    /// Where each library region is installed on this core: the PC of its
++    /// entry (read by the region's code) and its slot + 1.
++    lib_bases: [lib_max_regions]u64 = @splat(0),
++    lib_owner: [lib_max_regions]u16 = @splat(0),
++    lib_words: ?[*]const u32 = null,
++    /// Regions that do not suit how this machine uses them: compiled here instead.
++    lib_banned: [lib_max_regions / 8]u8 = @splat(0),
++    lib_strikes: [lib_max_regions]u8 = @splat(0),
++    lib_bans: u64 = 0,
++    lib_table: u32 = 0,
++    lib_cursor: u32 = 0,
++    lib_count: u32 = 0, // slots for library regions, behind the compiled ones
++    lib_installs: u64 = 0,
++    lib_rejects: u64 = 0,
++    lib_unmapped: u64 = 0,
++    /// How often a region had to wait for its pages, by PC.
++    lib_waits: [1024]u8 = @splat(0),
++
++    rec_on: bool = false,
++    rec_enabled: bool = false,
++    rec_overflow: bool = false,
++    rec_word_count: u32 = 0,
++    rec_rel_func_len: u32 = 0,
++    rec_rel_base_len: u32 = 0,
++    rec_pcs: [1024]u64 = undefined,
++    rec_words: [1024]u32 = undefined,
++    rec_rel_func: [1024]u32 = undefined,
++    rec_rel_base: [64]u32 = undefined,
++
+     caps: u32 = 0,
+     base_slot: u32 = 0,
+     slot_count: u32 = 0,
+@@ -645,6 +739,8 @@
+                     if (base >= 0) {
+                         self.base_slot = @intCast(base);
+                         self.slot_count = want_slots;
++                        self.rec_enabled = host_api.tinyarm_jit_rec_enabled() != 0;
++                        self.openLibrary(allocator);
+                         if ((self.caps & (cap_mobile_webkit | cap_webkit_desktop)) != 0) {
+                             self.is_webkit = true;
+                             if (base_threshold == 0) {
+@@ -685,6 +781,277 @@
+         return self;
+     }
+ 
++    /// The first core reads the index into shared memory, the others wait for it.
++    fn openLibrary(self: *WasmJit, allocator: std.mem.Allocator) void {
++        if (@cmpxchgStrong(u32, &lib_state, 0, 1, .acq_rel, .acquire) == null) {
++            var ok = false;
++            const size = host_api.tinyarm_jit_lib_size();
++            if (size >= @sizeOf(LibIndex) and (size & 3) == 0) {
++                if (allocator.alloc(u32, size / 4)) |buf| {
++                    host_api.tinyarm_jit_lib_read(@ptrCast(buf.ptr));
++                    const h: *const LibIndex = @ptrCast(buf.ptr);
++                    if (h.magic == lib_magic and h.bytes == size and h.region_count <= lib_max_regions) {
++                        lib_index = buf.ptr;
++                        ok = true;
++                    } else allocator.free(buf);
++                } else |_| {}
++            }
++            @atomicStore(u32, &lib_state, if (ok) 2 else 3, .release);
++        }
++        while (@atomicLoad(u32, &lib_state, .acquire) == 1) std.atomic.spinLoopHint();
++        if (@atomicLoad(u32, &lib_state, .acquire) != 2) return;
++        const base = host_api.tinyarm_jit_lib_table();
++        if (base < 0) return;
++        self.lib_table = @intCast(base);
++        self.lib_words = lib_index;
++        self.lib_count = @min(lib_slots, jit_slot_pool_max - self.slot_count);
++    }
++
++    /// The next entry in the library, from `e` on, that may be this block.
++    fn libCandidate(self: *const WasmJit, first: u32, mode_bits: u8, words: anytype, n: usize) u32 {
++        const lw = self.lib_words.?;
++        const h: *const LibIndex = @ptrCast(lw);
++        const entries: [*]const LibEntry = @ptrCast(lw + h.entries);
++        const want = @as(u32, mode_bits) | (@as(u32, @intFromBool(self.smp_active != 0)) << 9);
++        var e = first;
++        while (e != 0) {
++            const ent = &entries[e - 1];
++            if (ent.flags == want) {
++                const w = lw + ent.words;
++                for (0..@min(n, ent.word_count)) |i| {
++                    if (w[i] != words[i].insn) break;
++                } else return e;
++            }
++            e = ent.next;
++        }
++        return 0;
++    }
++
++    inline fn libChain(self: *const WasmJit, pc: u64, w0: u32) u32 {
++        const lw = self.lib_words.?;
++        const h: *const LibIndex = @ptrCast(lw);
++        return lw[h.hash + libKey(pc, w0, @intCast(h.hash_bits))];
++    }
++
++    /// `jit_st` of a block seen for the first time: known code is soon entered.
++    pub fn initialJitState(self: *const WasmJit, cpu: *const aarch64_cpu.Cpu, pc: u64, words: anytype, n: usize) u32 {
++        if (self.lib_words == null or n == 0) return self.cur_threshold;
++        const c = self.libChain(pc, words[0].insn);
++        if (c == 0 or self.libCandidate(c, currentModeBits(cpu), words, n) == 0) return self.cur_threshold;
++        return lib_threshold;
++    }
++
++    /// Installs a library region whose code words are all found around `pc`.
++    fn installFromLibrary(self: *WasmJit, cpu: *aarch64_cpu.Cpu, mem: *memory.MachineMemory, pc: u64, waits: *bool) ?CompiledTarget {
++        const lw = self.lib_words orelse return null;
++        const h: *const LibIndex = @ptrCast(lw);
++        const mode_bits = currentModeBits(cpu);
++        const el = cpu.current_el;
++        const translation_epoch = cpu.translationEpoch(el);
++        const start_epoch = cpu.decoded_epoch;
++        const first = cpu.fetchCodeWordNoFault(mem, pc) orelse return null;
++        const regions: [*]const LibRegion = @ptrCast(lw + h.regions);
++        const entries: [*]const LibEntry = @ptrCast(lw + h.entries);
++        const words = [1]@TypeOf(first){first};
++        var e = self.libChain(pc, first.insn);
++        while (true) {
++            e = self.libCandidate(e, mode_bits, &words, 1);
++            if (e == 0) return null;
++            const ent = &entries[e - 1];
++            e = ent.next;
++            const ri = ent.region;
++            const reg = &regions[ri];
++            const base = pc -% @as(u64, @bitCast(@as(i64, ent.delta)));
++            if (self.lib_banned[ri >> 3] & (@as(u8, 1) << @intCast(ri & 7)) != 0) continue;
++            if ((base & 0xfff) != reg.page_off) continue;
++            // Installed at this address already: only this block was not noted.
++            const owner = self.lib_owner[ri];
++            var res: compiler.CompileResult = undefined;
++            res.paddr_count = 0;
++            res.start_decoded_epoch = start_epoch;
++            const st = checkLibRegion(cpu, mem, base, lw, reg, &res);
++            if (st == .unmapped) waits.* = true;
++            if (st != .same) continue;
++            var n: usize = 0;
++            // The block asked for comes first: it must be registered.
++            for (0..2) |pass| {
++                for (0..reg.entry_count) |i| {
++                    const d: i32 = @bitCast(lw[reg.entries + 2 * i]);
++                    if ((d == ent.delta) != (pass == 0)) continue;
++                    res.entry_pcs[n] = base +% @as(u64, @bitCast(@as(i64, d)));
++                    res.entry_pos[n] = @intCast(lw[reg.entries + 2 * i + 1]);
++                    n += 1;
++                }
++            }
++            res.entry_count = @intCast(n);
++            var was_new = false;
++            for (res.vpages[0..res.paddr_count], res.paddrs[0..res.paddr_count]) |va, pa| {
++                cpu.noteCompiledCodePage(el, va);
++                if (cpu.trackDecodedCodePageWasNew(pa)) {
++                    self.flushWriteTlbIfCached(pa);
++                    was_new = true;
++                }
++            }
++            if (was_new) {
++                // Stores to these pages are noticed from here on: look once more.
++                smpFence();
++                var again: compiler.CompileResult = undefined;
++                again.paddr_count = 0;
++                if (checkLibRegion(cpu, mem, base, lw, reg, &again) != .same or
++                    !std.mem.eql(u64, again.paddrs[0..again.paddr_count], res.paddrs[0..res.paddr_count])) return null;
++            }
++            // Its code has one base per core: a copy at another address goes.
++            if (owner != 0) {
++                const os = &self.slots[owner - 1];
++                if (os.valid and os.table_idx == self.lib_table + ri) self.freeSlot(cpu, owner - 1);
++            }
++            const slot_off = self.allocLibSlot(cpu);
++            self.next_slot_gen +%= 1;
++            if (self.next_slot_gen == 0) self.next_slot_gen = 1;
++            const slot = &self.slots[slot_off];
++            slot.* = .{
++                .entry_pc = base,
++                .table_idx = self.lib_table + ri,
++                .slot_gen = self.next_slot_gen,
++                .cache_epoch = translation_epoch,
++                .decoded_epoch = start_epoch,
++                .code_gen = self.code_gen,
++                .mode_bits = mode_bits,
++                .valid = true,
++                .ref = 1,
++                .is_self_loop = (reg.flags & 0x100) != 0,
++                .prof_meta = reg.prof_meta,
++                .paddr_count = res.paddr_count,
++                .paddrs = res.paddrs,
++                .vpages = res.vpages,
++            };
++            if (!compilePagesStillFresh(cpu, res.paddrs[0..res.paddr_count], start_epoch) or !self.keepsMapping(cpu, mem, slot)) {
++                slot.valid = false;
++                return null;
++            }
++            self.lib_owner[ri] = slot_off + 1;
++            self.lib_bases[ri] = base;
++            self.markSlotPages(slot);
++            const pos = self.registerSlotMembers(cpu, slot_off, mode_bits, slot.table_idx, &res);
++            self.lib_installs += 1;
++            return .{ .table_idx = slot.table_idx, .slot_offset = slot_off, .entry_pos = pos };
++        }
++    }
++
++    fn checkLibRegion(cpu: *aarch64_cpu.Cpu, mem: *memory.MachineMemory, pc: u64, lw: [*]const u32, reg: *const LibRegion, res: *compiler.CompileResult) enum { same, other, unmapped } {
++        var p = lw + reg.runs;
++        for (0..reg.run_count) |_| {
++            var va = pc +% @as(u64, @bitCast(@as(i64, @as(i32, @bitCast(p[0])))));
++            const n = p[1];
++            for (p[2 .. 2 + n]) |w| {
++                const f = cpu.fetchCodeWordNoFault(mem, va) orelse return .unmapped;
++                if (f.insn != w) return .other;
++                const vp = va & ~@as(u64, 0xfff);
++                if (res.paddr_count == 0 or res.vpages[res.paddr_count - 1] != vp) {
++                    for (res.vpages[0..res.paddr_count]) |have| {
++                        if (have == vp) break;
++                    } else {
++                        if (res.paddr_count == compiler.max_code_pages) return .other;
++                        res.vpages[res.paddr_count] = vp;
++                        res.paddrs[res.paddr_count] = f.paddr_base;
++                        res.paddr_count += 1;
++                    }
++                }
++                va +%= 4;
++            }
++            p += 2 + n;
++        }
++        for (res.paddr_count..compiler.max_code_pages) |i| {
++            res.vpages[i] = 0;
++            res.paddrs[i] = 0;
++        }
++        return .same;
++    }
++
++    fn allocLibSlot(self: *WasmJit, cpu: *aarch64_cpu.Cpu) u16 {
++        while (true) {
++            const cand: u16 = @intCast(self.slot_count + self.lib_cursor);
++            self.lib_cursor = (self.lib_cursor + 1) % self.lib_count;
++            const slot = &self.slots[cand];
++            if (!slot.valid) return cand;
++            if (slot.ref != 0) {
++                slot.ref = 0;
++                continue;
++            }
++            self.freeSlot(cpu, cand);
++            return cand;
++        }
++    }
++
++    pub fn noteRecWord(self: *WasmJit, pc: u64, w: u32) void {
++        const n = self.rec_word_count;
++        var i = n;
++        while (i > 0) {
++            i -= 1;
++            if (self.rec_pcs[i] == pc) return;
++        }
++        if (n == self.rec_pcs.len) {
++            self.rec_overflow = true;
++            return;
++        }
++        self.rec_pcs[n] = pc;
++        self.rec_words[n] = w;
++        self.rec_word_count = n + 1;
++    }
++
++    /// Compiles a region a second time for the library and hands it to the host.
++    fn recordRegion(self: *WasmJit, cpu: *aarch64_cpu.Cpu, mem: *memory.MachineMemory, pc: u64, coalesce: bool, inline_slow: bool, s: ?*const SlotEntry, seeds: []const u64) void {
++        const mb = currentModeBits(cpu);
++        var near: [4]u64 = undefined;
++        var near_n: usize = 0;
++        for (seeds) |sd| {
++            const d = @as(i64, @bitCast(sd -% pc));
++            if (d > -0x10_0000 and d < 0x10_0000 and near_n < near.len) {
++                near[near_n] = sd;
++                near_n += 1;
++            }
++        }
++        self.rec_on = true;
++        self.rec_overflow = false;
++        self.rec_word_count = 0;
++        const none: []const u64 = &.{};
++        const res = compiler.compileRegion(self, cpu, mem, pc, @truncate(mb & 3), (mb & 4) != 0, (mb & 8) != 0, (mb & 16) != 0, (mb & 32) != 0, (mb & 64) != 0, coalesce, inline_slow, if (s) |x| x.no_coal_pcs[0..x.no_coal_pc_count] else none, if (s) |x| x.straddle_pcs[0..x.straddle_pc_count] else none, if (s) |x| x.tlb_fill_pcs[0..x.tlb_fill_pc_count] else none, near[0..near_n]);
++        self.rec_on = false;
++        const c = res orelse return;
++        if (self.rec_overflow) return;
++        const adapted: u32 = if (s) |x| 1 + @as(u32, x.no_coal_pc_count) + x.straddle_pc_count + x.tlb_fill_pc_count + @intFromBool(!coalesce) + @intFromBool(inline_slow) else 0;
++        const nw = self.rec_word_count;
++        const total = 12 + 2 * nw + 2 * @as(u32, c.entry_count) + self.rec_rel_func_len + self.rec_rel_base_len;
++        const at = std.mem.alignForward(usize, c.wasm_len, 4);
++        if (at + total * 4 > self.emit_buf.len) return;
++        const out: [*]align(1) u32 = @ptrCast(self.emit_buf[at..].ptr);
++        const head = [12]u32{ 0x31475254, @intCast(c.wasm_len), @as(u32, mb) | (@as(u32, @intFromBool(c.is_self_loop)) << 8) | (@as(u32, @intFromBool(self.smp_active != 0)) << 9), c.prof_meta, @as(u32, c.insn_count) | (@as(u32, c.block_count) << 16) | (adapted << 24), nw, c.entry_count, self.rec_rel_func_len, self.rec_rel_base_len, @truncate(pc), @truncate(pc >> 32), total };
++        var n: usize = 0;
++        for (head) |v| {
++            out[n] = v;
++            n += 1;
++        }
++        for (0..nw) |i| {
++            out[n] = @truncate(self.rec_pcs[i] -% pc);
++            out[n + 1] = self.rec_words[i];
++            n += 2;
++        }
++        for (0..c.entry_count) |i| {
++            out[n] = @truncate(c.entry_pcs[i] -% pc);
++            out[n + 1] = c.entry_pos[i];
++            n += 2;
++        }
++        for (self.rec_rel_func[0..self.rec_rel_func_len]) |v| {
++            out[n] = v;
++            n += 1;
++        }
++        for (self.rec_rel_base[0..self.rec_rel_base_len]) |v| {
++            out[n] = v;
++            n += 1;
++        }
++        host_api.tinyarm_jit_record(&self.emit_buf, @intCast(at + total * 4));
++    }
++
+     pub fn destroy(self: *WasmJit) void {
+         if (comptime enabled) {
+             if (self.slot_count > 0) {
+@@ -942,9 +1309,9 @@
+         if (self.smp_active == 0) resetSharedStraddlePaddrs();
+         self.flushTlb();
+         self.invalidateCode();
+-        for (0..self.slot_count) |i| {
++        for (0..self.slot_count + self.lib_count) |i| {
+             if (self.slots[i].valid) {
+-                host_api.tinyarm_jit_free(self.base_slot + @as(u32, @intCast(i)));
++                if (i < self.slot_count) host_api.tinyarm_jit_free(self.base_slot + @as(u32, @intCast(i)));
+                 self.slots[i].valid = false;
+                 self.slots[i].member_count = 0;
+                 self.slots[i].ref = 0;
+@@ -1160,10 +1527,11 @@
+                 b.pc = tlb_invalid_tag;
+                 self.clearBlockFp(mset, mway);
+                 self.evictXferPc(old_pc);
+-                cpu.setDecodedBlockJitState(old_pc, slotPhysicalPage(slot, old_pc), self.cur_threshold, self.block_gen);
++                const st = if (slot_off < self.slot_count) self.cur_threshold else lib_threshold;
++                cpu.setDecodedBlockJitState(old_pc, slotPhysicalPage(slot, old_pc), st, self.block_gen);
+             }
+         }
+-        host_api.tinyarm_jit_free(self.base_slot + slot_off);
++        if (slot_off < self.slot_count) host_api.tinyarm_jit_free(self.base_slot + slot_off);
+         slot.valid = false;
+         slot.member_count = 0;
+         slot.ref = 0;
+@@ -1203,6 +1571,18 @@
+         return el | (sa << 2) | (uci << 3) | (uct << 4) | (fpcr_rn << 5) | (fpcr_fz << 6);
+     }
+ 
++    /// The region to go on with at `pc`, packed as in `xfer`. This is what the end
++    /// of a region finds for its tail call, for an engine that has none it can use:
++    /// there the regions return, and `runChunk` goes from one to the next.
++    inline fn nextRegion(self: *const WasmJit, pc: u64, mode_bits: u8) ?u32 {
++        const set = &self.xfer[xferSetIndex(pc)];
++        const el_gen = (if ((mode_bits & 3) == 0) self.xfer_gen_el0 else self.xfer_gen_el1) | @as(u32, mode_bits);
++        inline for (0..xfer_ways) |w| {
++            if (set[w].tag_pc == pc and set[w].el_gen == el_gen) return set[w].table_idx;
++        }
++        return null;
++    }
++
+     /// Fast O(1) lookup returning a validated `CompiledHint` for `DecodedBlock` caching.
+     pub fn findCompiledHint(self: *const WasmJit, cpu: *const aarch64_cpu.Cpu, pc: u64, pa_page: u64) ?CompiledHint {
+         const mode_bits = currentModeBits(cpu);
+@@ -1247,7 +1627,7 @@
+     /// avoiding a 4-way probe into the 2 MiB `WasmJit.blocks` table on every cold->JIT return!
+     inline fn directCompiledTarget(self: *WasmJit, cpu: *aarch64_cpu.Cpu, mem: *memory.MachineMemory, pc: u64, hint: CompiledHint) ?CompiledTarget {
+         const mode_bits = currentModeBits(cpu);
+-        if (hint.mode_bits == mode_bits and hint.slot_offset < self.slot_count) {
++        if (hint.mode_bits == mode_bits and hint.slot_offset < self.slot_count + self.lib_count) {
+             const slot = &self.slots[hint.slot_offset];
+             if (slot.valid and slot.slot_gen == hint.slot_gen and slot.mode_bits == mode_bits) {
+                 const cur_cache_epoch = if ((mode_bits & 3) == 0) cpu.user_cache_epoch else cpu.cache_epoch;
+@@ -1355,10 +1735,26 @@
+             return null;
+         };
+         const entry_paddr: u64 = entry_fw.paddr_base | (pc & 0xfff);
++        if (self.lib_words != null) {
++            var waits = false;
++            if (self.installFromLibrary(cpu, mem, pc, &waits)) |t| return t;
++            if (waits) {
++                // Not all of its pages are there yet: look again soon, some times.
++                const w = &self.lib_waits[@intCast((pc >> 2) & 1023)];
++                if (w.* < 32) {
++                    w.* += 1;
++                    self.lib_unmapped += 1;
++                    cpu.setDecodedBlockJitState(pc, pa_page, 256, self.block_gen);
++                    return null;
++                }
++                w.* = 0;
++            } else self.lib_rejects += 1;
++        }
+         const init_inline_slow: bool = isSharedInlineMemPaddr(entry_paddr);
+         var init_extra_seeds: [4]u64 = @splat(0);
+         const init_max_seeds: usize = if (self.hasBoundedCodePool()) 2 else 4;
+         const init_extra_seed_count = loadSharedNoteHotSeeds(cpu, mem, entry_paddr, pc, init_max_seeds, &init_extra_seeds);
++        if (self.rec_enabled) self.recordRegion(cpu, mem, pc, true, init_inline_slow, null, init_extra_seeds[0..init_extra_seed_count]);
+         const t_zig0 = if (self.profile_enabled) nowNs() else 0;
+         const compile_res = compiler.compileRegion(self, cpu, mem, pc, el, sa_enabled, uci_enabled, uct_enabled, fpcr_rn, fpcr_fz, true, init_inline_slow, &.{}, &.{}, &.{}, init_extra_seeds[0..init_extra_seed_count]) orelse {
+             if (self.profile_enabled) self.stats.t_compile_zig_ns += nowNs() -| t_zig0;
+@@ -1647,6 +2043,29 @@
+     fn recompileSlot(self: *WasmJit, cpu: *aarch64_cpu.Cpu, mem: *memory.MachineMemory, slot_off: u16, allow_coalesce: bool, inline_slow_mem: bool) void {
+         const slot = &self.slots[slot_off];
+         if (!slot.valid) return;
++        if (slot_off >= self.slot_count) {
++            const ri = slot.table_idx - self.lib_table;
++            // A version of its own costs a compile on every core and for every
++            // program with this code: only for what really happens often.
++            if (self.lib_strikes[ri] < lib_max_strikes) {
++                self.lib_strikes[ri] += 1;
++                slot.faults = 0;
++                slot.straddles = 0;
++                slot.tlb_misses = 0;
++                slot.no_coal_pc_count = 0;
++                slot.straddle_pc_count = 0;
++                slot.tlb_fill_pc_count = 0;
++                slot.extra_seed_count = 0;
++                return;
++            }
++            self.lib_banned[ri >> 3] |= @as(u8, 1) << @intCast(ri & 7);
++            self.lib_bans += 1;
++            const at = slot.entry_pc;
++            const pa = slotPhysicalPage(slot, at);
++            self.freeSlot(cpu, slot_off);
++            cpu.setDecodedBlockJitState(at, pa, jit_st_trigger, self.block_gen);
++            return;
++        }
+         const pc = slot.entry_pc;
+         const mode_bits = slot.mode_bits;
+         if (mode_bits != currentModeBits(cpu)) return;
+@@ -1658,6 +2077,7 @@
+         const fpcr_fz = (mode_bits & (1 << 6)) != 0;
+ 
+         const translation_epoch = cpu.translationEpoch(el);
++        if (self.rec_enabled) self.recordRegion(cpu, mem, pc, allow_coalesce, inline_slow_mem, slot, slot.extra_seeds[0..slot.extra_seed_count]);
+         const compile_res = compiler.compileRegion(
+             self,
+             cpu,
+@@ -1819,7 +2239,16 @@
+ 
+                 const func: RegionFn = @ptrFromInt(target.table_idx);
+                 const t_j0 = if (do_sample) nowNs() else 0;
+-                const left = func(cpu, mem, self, arg_budget);
++                var left = func(cpu, mem, self, arg_budget);
++                if ((self.caps & cap_tail_call) == 0) {
++                    const mode_bits = self.slots[target.slot_offset].mode_bits;
++                    while (left > 0 and self.exit_reason == ExitReason.branch_miss) {
++                        const next = self.nextRegion(cpu.pc, mode_bits) orelse break;
++                        self.exit_reason = ExitReason.budget;
++                        const region: RegionFn = @ptrFromInt(next & 0x00ff_ffff);
++                        left = region(cpu, mem, self, left | @as(i32, @intCast(next & 0x7f00_0000)));
++                    }
++                }
+                 const dt_j_ns: u64 = if (do_sample) (nowNs() -| t_j0) * 256 else 0;
+                 if (do_sample) self.stats.t_jit_ns += dt_j_ns;
+                 const ran: u64 = @intCast(@max(rem - left, 0));
+@@ -2290,6 +2719,7 @@
+     }
+ 
+     pub fn printStats(self: *const WasmJit, cpu: *const aarch64_cpu.Cpu, writer: *std.Io.Writer) !void {
++        if (self.lib_words != null) try writer.print("tinyarm-wasm-lib[cpu{d}]: installs={d} bans={d} rejects={d} unmapped={d}\n", .{ cpu.cpu_index, self.lib_installs, self.lib_bans, self.lib_rejects, self.lib_unmapped });
+         const cpu_index = cpu.cpu_index;
+         const total = self.stats.jit_insns + self.stats.interp_insns;
+         const pct = if (total > 0) 100.0 * @as(f64, @floatFromInt(self.stats.jit_insns)) / @as(f64, @floatFromInt(total)) else 0.0;
+--- a/src/tinyarm/wasm_jit/wasm_emit.zig
++++ b/src/tinyarm/wasm_jit/wasm_emit.zig
+@@ -55,7 +55,59 @@
+     len: usize = 0,
+     overflow: bool = false,
+     nest: u32 = 0,
++    /// Position-independent output for the code library: guest PCs are an
++    /// offset from `base_loc`, and the places a merger must patch are listed.
++    pic: bool = false,
++    pic_entry: u64 = 0,
++    base_loc: u32 = 0,
++    rel_func: []u32 = &.{},
++    rel_func_len: u32 = 0,
++    rel_base: []u32 = &.{},
++    rel_base_len: u32 = 0,
++    frames: [64]Frame = undefined,
++    frame_id: u32 = 0,
++    hints: [4096]Hint = undefined,
++    hint_count: u32 = 0,
++    hint_func: u32 = 0,
++    hint_funcs: [32]HintFunc = undefined,
++    hint_func_count: u32 = 0,
++    func_index: u32 = 0,
++    body_start: usize = 0,
++    next_hint: @FieldType(Hint, "val") = .none,
+ 
++    fn paddedLeb(self: *Buf, val: u32, list: []u32, n: *u32) void {
++        if (n.* >= list.len) {
++            self.overflow = true;
++            return;
++        }
++        list[n.*] = @intCast(self.len);
++        n.* += 1;
++        const pos = self.len;
++        self.bytes(&.{ 0x80, 0x80, 0x80, 0x80, 0x00 });
++        self.patchU32Leb5(pos, val);
++    }
++
++    /// A guest PC of the region.
++    pub fn pcConst(self: *Buf, pc: u64) void {
++        if (!self.pic) return self.u64Const(pc);
++        self.localGet(self.base_loc);
++        const delta = pc -% self.pic_entry;
++        if (delta != 0) {
++            self.u64Const(delta);
++            self.byte(0x7c); // i64.add
++        }
++    }
++
++    /// base_loc = the PC the region's entry has here; `off` is patched per region.
++    pub fn loadPicBase(self: *Buf, jit_loc: u32, off: u32) void {
++        if (!self.pic) return;
++        self.localGet(jit_loc);
++        self.byte(0x29);
++        self.u32Leb(3);
++        self.paddedLeb(off, self.rel_base, &self.rel_base_len);
++        self.localSet(self.base_loc);
++    }
++
+     pub fn init(storage: []u8) Buf {
+         return .{ .data = storage, .len = 0, .overflow = false, .nest = 0 };
+     }
+@@ -163,16 +215,165 @@
+ 
+     pub inline fn unreachable_(self: *Buf) void { self.byte(0x00); }
+     pub inline fn nop(self: *Buf) void { self.byte(0x01); }
+-    pub inline fn block(self: *Buf, bt: BlockType) void { self.byte(0x02); self.byte(@intFromEnum(bt)); self.nest += 1; }
+-    pub inline fn loop(self: *Buf, bt: BlockType) void { self.byte(0x03); self.byte(@intFromEnum(bt)); self.nest += 1; }
+-    pub inline fn if_(self: *Buf, bt: BlockType) void { self.byte(0x04); self.byte(@intFromEnum(bt)); self.nest += 1; }
+-    pub inline fn else_(self: *Buf) void { self.byte(0x05); }
++    pub fn block(self: *Buf, bt: BlockType) void {
++        self.byte(0x02);
++        self.byte(@intFromEnum(bt));
++        self.open(.block, no_hint);
++    }
++    pub fn loop(self: *Buf, bt: BlockType) void {
++        self.byte(0x03);
++        self.byte(@intFromEnum(bt));
++        self.open(.loop, no_hint);
++    }
++    pub fn if_(self: *Buf, bt: BlockType) void {
++        const h = self.newHint(0);
++        self.byte(0x04);
++        self.byte(@intFromEnum(bt));
++        self.open(.if_, h);
++    }
++    pub fn else_(self: *Buf) void {
++        self.byte(0x05);
++        if (self.top()) |f| f.in_else = true;
++    }
++
++    // ---- Which way a branch usually goes -------------------------------------
++    // Written as branch hints (custom section `metadata.code.branch_hint`), so
++    // that the browser keeps the code that is rarely run away from the rest.
++    // Rarely run is what leads to a helper call or out of the region.
++
++    const FrameKind = enum(u2) { block, loop, if_ };
++    const no_hint: u32 = 0xffff_ffff;
++    const Frame = struct {
++        id: u32,
++        kind: FrameKind,
++        in_else: bool = false,
++        cold_then: bool = false,
++        cold_else: bool = false,
++        bypassed: bool = false,
++        ended: u32 = 0,
++        hint: u32,
++    };
++    const Hint = struct { at: u32, target: u32, from: u32, val: enum(u8) { none, unlikely, likely } };
++    const HintFunc = struct { index: u32, first: u32, count: u32 };
++
++    inline fn top(self: *Buf) ?*Frame {
++        if (self.nest == 0 or self.nest > self.frames.len) return null;
++        return &self.frames[self.nest - 1];
++    }
++
++    fn open(self: *Buf, kind: FrameKind, h: u32) void {
++        self.frame_id += 1;
++        self.nest += 1;
++        if (self.top()) |f| f.* = .{ .id = self.frame_id, .kind = kind, .hint = h };
++    }
++
++    fn newHint(self: *Buf, depth: u32) u32 {
++        if (self.hint_count >= self.hints.len) return no_hint;
++        const i = self.hint_count;
++        const reach = self.nest > 0 and depth < self.nest and self.nest <= self.frames.len;
++        self.hints[i] = .{
++            .at = @intCast(self.len - self.body_start),
++            .target = if (reach) self.frames[self.nest - 1 - depth].id else 0,
++            .from = if (reach) self.frames[self.nest - 1].id else 0,
++            .val = self.next_hint,
++        };
++        self.next_hint = .none;
++        self.hint_count += 1;
++        return i;
++    }
++
++    /// The next `if` or `br_if` is usually taken / not taken.
++    pub fn likely(self: *Buf) void {
++        self.next_hint = .likely;
++    }
++    pub fn unlikely(self: *Buf) void {
++        self.next_hint = .unlikely;
++    }
++
++    /// What comes here is rarely run.
++    pub fn cold(self: *Buf) void {
++        var n = @min(self.nest, self.frames.len);
++        while (n > 0) : (n -= 1) {
++            const f = &self.frames[n - 1];
++            var i = self.hint_count;
++            while (i > self.hint_func) {
++                i -= 1;
++                const h = &self.hints[i];
++                if (h.val != .none) continue;
++                if (f.ended != 0 and h.target == f.ended and h.from != 0) h.val = .unlikely;
++                if (h.target == f.id and h.from == f.id and f.kind == .block) h.val = .likely;
++            }
++            f.ended = 0;
++            if (f.bypassed) return;
++            if (f.kind == .if_) {
++                if (f.in_else) f.cold_else = true else f.cold_then = true;
++                return;
++            }
++        }
++    }
++
++    fn closeFrame(self: *Buf) void {
++        const f = (self.top() orelse return).*;
++        const h = f.hint;
++        if (h != no_hint and self.hints[h].val == .none and f.cold_then != f.cold_else)
++            self.hints[h].val = if (f.cold_then) .unlikely else .likely;
++        self.nest -= 1;
++        const up = self.top() orelse return;
++        if (f.kind == .block) up.ended = f.id;
++        if (f.cold_then and f.cold_else) self.cold();
++    }
++
++    fn endHints(self: *Buf) void {
++        var n: u32 = 0;
++        for (self.hints[self.hint_func..self.hint_count]) |h| {
++            if (h.val == .none) continue;
++            self.hints[self.hint_func + n] = h;
++            n += 1;
++        }
++        if (n != 0 and self.hint_func_count < self.hint_funcs.len) {
++            self.hint_funcs[self.hint_func_count] = .{ .index = self.func_index, .first = self.hint_func, .count = n };
++            self.hint_func_count += 1;
++        } else n = 0;
++        self.hint_count = self.hint_func + n;
++        self.func_index += 1;
++    }
++
++    fn writeHints(self: *Buf) void {
++        if (self.hint_func_count == 0) return;
++        const pos = self.beginSection(0);
++        const name = "metadata.code.branch_hint";
++        self.u32Leb(name.len);
++        self.bytes(name);
++        self.u32Leb(self.hint_func_count);
++        for (self.hint_funcs[0..self.hint_func_count]) |f| {
++            self.u32Leb(f.index);
++            self.u32Leb(f.count);
++            for (self.hints[f.first..][0..f.count]) |h| {
++                self.u32Leb(h.at);
++                self.byte(1);
++                self.byte(if (h.val == .likely) 1 else 0);
++            }
++        }
++        self.endSection(pos);
++    }
+     pub inline fn end(self: *Buf) void {
+         self.byte(0x0b);
+-        if (self.nest > 0) self.nest -= 1;
++        if (self.nest > self.frames.len) self.nest -= 1 else if (self.nest > 0) self.closeFrame();
+     }
+-    pub inline fn br(self: *Buf, depth: u32) void { self.byte(0x0c); self.u32Leb(depth); }
+-    pub inline fn brIf(self: *Buf, depth: u32) void { self.byte(0x0d); self.u32Leb(depth); }
++    fn bypass(self: *Buf, depth: u32) void {
++        if (depth < self.nest and self.nest <= self.frames.len) self.frames[self.nest - 1 - depth].bypassed = true;
++    }
++    pub fn br(self: *Buf, depth: u32) void {
++        self.byte(0x0c);
++        self.u32Leb(depth);
++        self.bypass(depth);
++    }
++    pub fn brIf(self: *Buf, depth: u32) void {
++        _ = self.newHint(depth);
++        self.byte(0x0d);
++        self.u32Leb(depth);
++        self.bypass(depth);
++    }
+     pub fn brTable(self: *Buf, targets: []const u32, default_target: u32) void {
+         self.byte(0x0e);
+         self.u32Leb(@intCast(targets.len));
+@@ -182,15 +383,18 @@
+     pub inline fn return_(self: *Buf) void { self.byte(0x0f); }
+     pub inline fn call(self: *Buf, func_idx: u32) void {
+         self.byte(0x10);
++        if (self.pic) return self.paddedLeb(func_idx, self.rel_func, &self.rel_func_len);
+         self.u32Leb(func_idx);
+     }
+     pub inline fn callIndirect(self: *Buf, type_idx: u32) void {
++        if (type_idx != TypeIdx.crypto and type_idx != TypeIdx.read_u64) self.cold();
+         self.byte(0x11);
+         self.u32Leb(type_idx);
+         self.byte(0x00); // table 0
+     }
+     pub inline fn returnCall(self: *Buf, func_idx: u32) void {
+         self.byte(0x12);
++        if (self.pic) return self.paddedLeb(func_idx, self.rel_func, &self.rel_func_len);
+         self.u32Leb(func_idx);
+     }
+     pub inline fn returnCallIndirect(self: *Buf, type_idx: u32) void {
+@@ -613,6 +817,8 @@
+         self.nest = 0;
+         const body_len_pos = self.len;
+         self.bytes(&.{ 0x80, 0x80, 0x80, 0x80, 0x00 });
++        self.body_start = self.len;
++        self.hint_func = self.hint_count;
+ 
+         var groups: u32 = 0;
+         if (n_i32_locals > 0) groups += 1;
+@@ -656,6 +862,7 @@
+ 
+     pub fn endFuncBody(self: *Buf, body_len_pos: usize) void {
+         self.byte(0x0b); // end of function body
++        self.endHints();
+         if (self.overflow) return;
+         const body_size: u32 = @intCast(self.len - (body_len_pos + 5));
+         self.patchU32Leb5(body_len_pos, body_size);
+@@ -663,6 +870,7 @@
+ 
+     pub fn finishMultiModule(self: *Buf, code_sec_pos: usize) void {
+         self.endSection(code_sec_pos);
++        self.writeHints();
+     }
+ 
+     pub const ModuleFrame = struct {

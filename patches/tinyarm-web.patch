@@ -1,0 +1,127 @@
+--- a/web/tinyarm-jit.js
++++ b/web/tinyarm-jit.js
+@@ -1,3 +1,5 @@
++// Modified for the Minis iPhone provider (2026-12-26). Derived from xlab/TinyARM. See licenses/NOTICE.md.
++const RECORD_TO = "";
+ /* TinyARM Browser / V8 / WebKit Wasm JIT Host
+  *
+  * Works identically in Chrome/Safari Web Workers (tinyarm-worker.js,
+@@ -176,10 +178,16 @@
+     return cachedStubFn;
+   }
+ 
++  const CLOCK = Uint8Array.from(atob('AGFzbQEAAAABDQJgAX8BfGADf35/AX8CEQIBZQFtAgMAgIAEAWUBbgAAAwIBAQcFAQFjAAEKLQErACACIAAEfiAAEABEAAAAAICELkGinvwGBSAAEAD8BkLAhD1+CzcAAEEACw=='), c => c.charCodeAt(0));
++
+   class TinyArmJitHost {
+     constructor(opts = {}) {
+       this.memory = opts.memory || null;
+       this.cpuIndex = opts.cpuIndex || 0;
++      this.asks = opts.mailbox || null; // [0]: no core's mailbox is there
++      this.asksSeen = 0;
++      this.collectedAt = 0;
++      this.lib = opts.lib || null;
+       this.enabled = opts.enabled !== false;
+       this.table = null;
+       this.baseSlot = 0;
+@@ -251,14 +259,33 @@
+ 
+     _nudgeGc() {
+       try {
+-        const ab = new ArrayBuffer(this.nudgeBytes);
+-        if (this.detachNudges && typeof ab.transfer === 'function') {
+-          ab.transfer(0);
++        const ab = new ArrayBuffer(this.nudgeBytes, { maxByteLength: this.nudgeBytes });
++        if (this.detachNudges && typeof ab.transferToFixedLength === 'function') {
++          ab.transferToFixedLength(0);
+         }
+         this.gcNudges += 1;
++        if (this.gcNudges % 4 === 0) {
++          (this.others ??= new BroadcastChannel('collect')).postMessage(0);
++          if (this.asks) Atomics.add(this.asks, 0, 1);
++        }
+       } catch (_) {
+         if (this.nudgeBytes > (1 << 20)) this.nudgeBytes >>= 1;
+       }
++    }
++
++    collectWhenAsked(wasi, offset) {
++      const now = id => {
++        const at = performance.now(), since = at - this.collectedAt;
++        if (since >= 30000 || since >= 1000 && this.asks && this.asks[0] !== this.asksSeen) {
++          this.asksSeen = this.asks ? this.asks[0] : 0;
++          this.collectedAt = at;
++          try {
++            for (let i = 0; i < 32; i += 1) new ArrayBuffer(128 << 20, { maxByteLength: 128 << 20 }).transferToFixedLength(0);
++          } catch (_) {}
++        }
++        return id ? Math.max(0, offset + at) : Date.now();
++      };
++      wasi.clock_time_get = new WebAssembly.Instance(new WebAssembly.Module(CLOCK), { e: { m: this.memory, n: now } }).exports.c;
+     }
+ 
+     _costFeedback() {
+@@ -364,8 +391,48 @@
+       return `tinyarm-jit-host[cpu${this.cpuIndex}]: compiled=${this.compiledCount} live=${this.liveModules} maxLive=${this.maxLive} freed=${this.freedCount} bytes=${this.compileBytes} compileMs=${this.compileMs.toFixed(1)} (${usPerKiB.toFixed(1)} us/KiB, max=${this.maxCompileMs.toFixed(2)}ms) collected=${this.collectedCount} retained=${this.retained} maxRet=${this.maxRetained} gcNudges=${this.gcNudges} refused=${this.refusedCount}${errSuffix}`;
+     }
+ 
++    // The library's functions go into this core's table, behind the others.
++    libTable() {
++      const lib = this.lib;
++      if (!lib || !this.enabled || !this.table) return -1;
++      if (this.libBase === undefined) {
++        try {
++          const base = this.table.grow(lib.count, getStubFn());
++          const b = new WebAssembly.Global({value: 'i32', mutable: false}, base);
++          new WebAssembly.Instance(lib.module, {e: {m: this.memory, t: this.table, b}});
++          this.libBase = base;
++        } catch (err) {
++          console.error('[tinyarm-jit] no library:', err);
++          this.libBase = -1;
++        }
++      }
++      return this.libBase;
++    }
++
++    // For making a library (library.py): what this core compiled, in pieces.
++    record(ptr, len) {
++      const piece = new Uint8Array(4 + len);
++      new DataView(piece.buffer).setUint32(0, len, true);
++      piece.set(new Uint8Array(this.memory.buffer, ptr, len), 4);
++      (this.pieces ??= []).push(piece);
++      this.pieceBytes = (this.pieceBytes || 0) + piece.length;
++      if (this.pieceBytes < 200000) return;
++      const request = new XMLHttpRequest();
++      request.open('POST', RECORD_TO + '?' + this.cpuIndex, false);
++      request.send(new Blob(this.pieces));
++      this.pieces = [];
++      this.pieceBytes = 0;
++    }
++
+     imports() {
+       return {
++        tinyarm_jit_lib_size: () => (this.lib ? this.lib.index.byteLength : 0),
++        tinyarm_jit_lib_read: (ptr) => {
++          new Uint8Array(this.memory.buffer, ptr >>> 0, this.lib.index.byteLength).set(new Uint8Array(this.lib.index));
++        },
++        tinyarm_jit_lib_table: () => this.libTable(),
++        tinyarm_jit_rec_enabled: () => (RECORD_TO ? 1 : 0),
++        tinyarm_jit_record: (ptr, len) => this.record(ptr >>> 0, len >>> 0),
+         tinyarm_jit_caps: () => this.caps(),
+         tinyarm_jit_init_slots: (count) => this.initSlots(count | 0),
+         tinyarm_jit_compile: (ptr, len, slot) => this.compile(ptr, len, slot),
+--- a/web/browser_wasi_shim/index.js
++++ b/web/browser_wasi_shim/index.js
+@@ -1,3 +1,4 @@
++// Modified for the Minis iPhone provider (2026-12-26). Derived from bjorn3/browser_wasi_shim. See licenses/NOTICE.md.
+ !(function (t, e) {
+   if ('object' === typeof exports && 'object' === typeof module)
+     module.exports = e();
+@@ -798,7 +799,7 @@
+               const R = s.Ciovec.read_bytes_array(_, e, r);
+               let l = 0;
+               for (const e of R) {
+-                const r = f.slice(e.buf, e.buf + e.buf_len),
++                const r = f.subarray(e.buf, e.buf + e.buf_len),
+                   {ret: R, nwritten: a} = o.fds[t].fd_pwrite(r, n);
+                 if (R != s.ERRNO_SUCCESS) return (_.setUint32(i, l, !0), R);
+                 if (((l += a), (n += BigInt(a)), a != r.byteLength)) break;
