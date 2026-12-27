@@ -95,3 +95,25 @@ jobs:
             stock/dist/reproduction.json
           if-no-files-found: error
           retention-days: 7
+      - name: Assemble and test Enhanced using the reproduced release
+        run: |
+          set -euo pipefail
+          python3 scripts/package-enhanced.py stock/dist
+          cmp stock/dist/files/tinyarm.wasm dist/enhanced/files/tinyarm.wasm
+          cmp enhanced/provider.js dist/enhanced/provider.js
+          cd dist/enhanced
+          sha256sum --quiet --check SHA256SUMS
+          {
+            echo '## Enhanced · installer and resources'
+            echo 'Verified against the reviewed installer; device testing is separate.'
+            echo '```'
+            sha256sum provider.js files/tinyarm.wasm files.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the verified Enhanced test package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: enhanced-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/enhanced/
+          if-no-files-found: error
+          retention-days: 7

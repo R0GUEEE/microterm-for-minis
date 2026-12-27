@@ -20,6 +20,10 @@ node tests/clock.cjs && node tests/clock-smp.cjs
 node tests/poll-oneoff.cjs && node tests/poll-oneoff.cjs --real
 ```
 
+**Full CI package:** On a PR targeting `enhanced` or a push to that branch, the ARM64 workflow compiles the pinned v1.0.2 emulator from source and verifies the upstream rebuild before running `python3 scripts/package-enhanced.py stock/dist` in the full checkout. This stages the rebuilt files plus five Enhanced JS overlays, recomputes the Wasm tag and manifest, generates the installer, and tests that staged tree. The comparison against the reviewed installer and resource manifest is intentional: a new binary needs a new pinned download address before it can be shipped.
+
+The `enhanced-<run>-<attempt>` artifact is retained for seven days. Extract it and run `sha256sum -c SHA256SUMS` at its root. Its `provider.js` is the Enhanced installer, not an offline image. The runtime still uses pinned remote resources, with the Enhanced JS and disk identity embedded in the installer. The artifact also contains the resource tree, build metadata, test results and notices. CI neither deploys the provider nor tests iOS itself.
+
 The legacy JS is the pinned input for the rollback path. The root `provider.js` is the upstream build template’s original output, **not the Enhanced installer**. Upstream instructions and compatibility notes follow.
 
 ---
