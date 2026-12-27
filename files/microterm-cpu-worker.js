@@ -13,8 +13,9 @@ if (typeof SharedArrayBuffer === 'undefined') { try { self.SharedArrayBuffer = n
 
 importScripts('./tinyarm-jit.js');
 importScripts('./microterm-poll.js');
+importScripts('./microterm-clock.js');
 
-function makeMinimalWasi(memory, cpuIndex, postLog, bootTimeOriginMs) {
+function makeMinimalWasi(memory, cpuIndex, postLog, bootTimeOriginMs, guestClock) {
   const ERRNO_SUCCESS = 0;
   const ERRNO_BADF = 8;
   const ERRNO_INVAL = 28;
@@ -31,6 +32,7 @@ function makeMinimalWasi(memory, cpuIndex, postLog, bootTimeOriginMs) {
       : 0;
 
   function nowNs(clockId) {
+    if (monotonicNow && clockId === 1) return monotonicNow();
     if (clockId === CLOCKID_REALTIME) {
       return BigInt(Date.now()) * 1000000n;
     }
@@ -145,6 +147,7 @@ function makeMinimalWasi(memory, cpuIndex, postLog, bootTimeOriginMs) {
     sock_shutdown: () => ERRNO_NOSYS,
   };
 
+  const monotonicNow = installGuestClock(base, () => memory, guestClock, bootTimeOriginMs, cpuIndex);
   return new Proxy(base, {
     get(target, prop) {
       if (prop in target) return target[prop];
@@ -179,6 +182,7 @@ self.onmessage = async (event) => {
         postMessage({ type: stream, buffer: bytes.buffer }, [bytes.buffer]);
       },
       bootTimeOriginMs,
+      msg.guestClock,
     );
 
     if (jitHost) jitHost.collectWhenAsked(wasiImport, performance.timeOrigin - bootTimeOriginMs || 0);
