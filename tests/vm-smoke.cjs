@@ -74,7 +74,15 @@ function browser() {
   globalThis.fetch = async url => {
     const file = local(url);
     if (!fs.existsSync(file)) return new Response(null, {status: 404}); // optional JIT library
-    const body = fs.readFileSync(file);
+    let body = fs.readFileSync(file);
+    // The HVC console can miss early printk lines. In the test guest only,
+    // replay the kernel's KASLR decision from dmesg, then exec normal init.
+    // The pattern deliberately cannot match its own command-line echo.
+    if (file === path.join(files, 'config')) {
+      const command = `/bin/dmesg | /bin/grep -E 'KASL[R] (enabled|disabled)'; exec /sbin/init`;
+      const args = 'init=/bin/sh -- -c ' + JSON.stringify(command);
+      body = Buffer.from(body.toString().replace('init=/sbin/init', JSON.stringify(args).slice(1,-1)));
+    }
     return new Response(body, {headers: {
       'content-length': String(body.length),
       'content-type': file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream',
@@ -188,7 +196,7 @@ async function run({files, fds, manifest, cores, guestRamMiB}, resume) {
         if (resume || requested) return;
         // Queue one request. TinyARM polls stdin only after its init handshake,
         // before a data disk or interactive shell would be needed.
-        if (ch === 0 ? !text.includes('Run /sbin/init as init process') : !text.includes('minis-agent up')) return;
+        if (ch === 0 ? !kaslr : !text.includes('minis-agent up')) return;
         requested = true;
         stage = 'waiting for snapshot acknowledgement';
         const ctrl = new Int32Array(stdinBuffer, 0, 2);
@@ -214,7 +222,7 @@ async function run({files, fds, manifest, cores, guestRamMiB}, resume) {
         }
         if (m.type === 'stdout') read(m.buffer);
         if (m.type === 'snapshot-saved') {
-          if (!kaslr) return fail('KASLR enablement not confirmed');
+          if (!kaslr) return fail('KASLR enablement not confirmed; seed consumption='+m.seedsCleared);
           if (!m.seedsCleared) return fail('FDT seed consumption not confirmed');
           if (!requested || !m.ok || !(m.snapshotBytes > 4096) ||
               fs.fstatSync(fds['snapshot.bin']).size !== m.snapshotBytes) return fail('snapshot failed');
