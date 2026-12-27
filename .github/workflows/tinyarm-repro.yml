@@ -1,0 +1,97 @@
+name: Reproduce TinyARM v1.0.2
+
+on:
+  pull_request:
+    branches: [enhanced]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [enhanced]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tinyarm-repro-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reproduce:
+    if: github.repository == 'nicholas-1vbw/microterm-for-minis'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    env:
+      BASE: 3871d54d7c59d6bb6b0a94e163ef2df64da614fc
+      ZIG_SHA: 9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8
+      DIRECT_ZIG: '1'
+      PYTHONUNBUFFERED: '1'
+      GIT_TERMINAL_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Export the exact upstream release, not the Enhanced tree
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          git cat-file -e "$BASE^{commit}"
+          mkdir stock
+          git archive "$BASE" | tar -xf - -C stock
+          cd stock
+          python3 scripts/build.py verify
+          node tests/provider.mjs
+          node tests/port.mjs
+          node tests/update.mjs
+      - name: Cache only the verified compiler archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/zig.tar.xz
+          key: zig-linux-arm64-${{ env.ZIG_SHA }}
+      - name: Install Zig 0.17.0 for Linux ARM64
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          if [[ ! -f zig.tar.xz ]]; then
+            curl --fail --show-error --silent --location --retry 4 --max-time 180 \
+              https://ziglang.org/download/0.17.0/zig-aarch64-linux-0.17.0.tar.xz -o zig.tar.xz
+          fi
+          echo "$ZIG_SHA  zig.tar.xz" | sha256sum -c -
+          mkdir zig
+          tar -xJf zig.tar.xz -C zig --strip-components=1
+          test "$(zig/zig version)" = 0.17.0
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Fetch locked sources and compile a fresh SMP + JIT Wasm
+        working-directory: stock
+        run: |
+          set -euo pipefail
+          test ! -e dist
+          python3 scripts/build.py build
+      - name: Compare Wasm, ABI, workers, provider and manifest
+        run: |
+          set -euo pipefail
+          python3 scripts/ci-repro-report.py stock | tee -a "$GITHUB_STEP_SUMMARY"
+          cd stock
+          python3 scripts/build.py check
+          node tests/provider.mjs dist/provider.js
+          node tests/port.mjs dist/provider.js
+          node tests/update.mjs dist/provider.js
+      - name: Keep diagnostic artifacts even if the binary differs
+        if: ${{ !cancelled() && hashFiles('stock/dist/files/tinyarm.wasm') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tinyarm-stock-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            stock/dist/files/tinyarm.wasm
+            stock/dist/files/microterm-worker.js
+            stock/dist/files.json
+            stock/dist/reproduction.json
+          if-no-files-found: error
+          retention-days: 7
