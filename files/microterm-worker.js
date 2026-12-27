@@ -6,6 +6,7 @@ self.WASM_TAG = '720bf48260e844f9';
 
 importScripts('./browser_wasi_shim/index.js');
 importScripts('./tinyarm-jit.js');
+importScripts('./microterm-poll.js');
 
 // Fix WASI preview1 Filestat layout in browser_wasi_shim (atim/mtim/ctim must be
 // 8-byte aligned at offsets 40, 48, 56; the bundled shim wrote 38, 46, 52 which
@@ -1788,121 +1789,14 @@ function wasiNow(clockId) {
   return BigInt(Math.round(performance.now() * 1000000));
 }
 
-function writePollEvent(view, ptr, userdata, eventType) {
-  view.setBigUint64(ptr, userdata, true);
-  view.setUint16(ptr + 8, wasi.ERRNO_SUCCESS, true);
-  view.setUint8(ptr + 10, eventType);
-  view.setUint8(ptr + 11, 0);
-  view.setUint32(ptr + 12, 0, true);
-  view.setBigUint64(ptr + 16, 0n, true);
-  view.setUint16(ptr + 24, 0, true);
-  view.setUint16(ptr + 26, 0, true);
-  view.setUint32(ptr + 28, 0, true);
-}
-
 function installPollOneoff(instance, connfd) {
-  instance.wasiImport.poll_oneoff = (subsPtr, eventsPtr, subCount, eventCountPtr) => {
-    subsPtr >>>= 0;
-    eventsPtr >>>= 0;
-    subCount >>>= 0;
-    eventCountPtr >>>= 0;
-    if (subCount === 0 || !eventCountPtr) return wasi.ERRNO_INVAL;
-    const memory = instance.inst?.exports?.memory;
-    if (!memory) return wasi.ERRNO_INVAL;
-
-    const view = new DataView(memory.buffer);
-    const subSize = 48;
-    const eventSize = 32;
-    let emitted = 0;
-
-    // First pass: check immediate readiness for stdin / socket / clock
-    let clockPtr = 0;
-    let clockWaitMs = 0;
-    for (let i = 0; i < subCount; i += 1) {
-      const ptr = subsPtr + i * subSize;
-      const userdata = view.getBigUint64(ptr, true);
-      const eventType = view.getUint8(ptr + 8);
-
-      if (eventType === wasi.EVENTTYPE_FD_READ) {
-        const fd = view.getInt32(ptr + 16, true);
-        if (fd === connfd) {
-          if (sockIsReadableFast()) {
-            writePollEvent(view, eventsPtr + emitted * eventSize, userdata, eventType);
-            emitted += 1;
-          }
-          continue;
-        }
-        const fdObj = instance.fds[fd];
-        if (fdObj && (!fdObj.fd_read_ready || fdObj.fd_read_ready())) {
-          writePollEvent(view, eventsPtr + emitted * eventSize, userdata, eventType);
-          emitted += 1;
-        }
-        continue;
-      }
-
-      if (eventType === wasi.EVENTTYPE_FD_WRITE) {
-        writePollEvent(view, eventsPtr + emitted * eventSize, userdata, eventType);
-        emitted += 1;
-        continue;
-      }
-
-      if (eventType === wasi.EVENTTYPE_CLOCK) {
-        const clockId = view.getUint32(ptr + 16, true);
-        const timeout = view.getBigUint64(ptr + 24, true);
-        const flags = view.getUint16(ptr + 40, true);
-        const abs = (flags & wasi.SUBCLOCKFLAGS_SUBSCRIPTION_CLOCK_ABSTIME) !== 0;
-        const now = wasiNow(clockId);
-        const deadline = abs ? timeout : now + timeout;
-        const diffNs = deadline > now ? deadline - now : 0n;
-        const ms = Number((diffNs + 999999n) / 1000000n);
-        if (ms <= 0) {
-          writePollEvent(view, eventsPtr + emitted * eventSize, userdata, eventType);
-          emitted += 1;
-        } else if (!clockPtr || ms < clockWaitMs) {
-          clockPtr = ptr;
-          clockWaitMs = Math.min(ms, 200);
-        }
-        continue;
-      }
-
-      return wasi.ERRNO_INVAL;
-    }
-
-    // If nothing ready yet and a clock was requested, wait on stdin write index so
-    // keystrokes wake the VM instantaneously while respecting the clock deadline.
-    if (emitted === 0 && clockPtr) {
-      if (stdinFd && stdinFd.ctrl) {
-        const writeIdx = Atomics.load(stdinFd.ctrl, 1);
-        Atomics.wait(stdinFd.ctrl, 1, writeIdx, Math.min(clockWaitMs, 15));
-      } else if (typeof SharedArrayBuffer === 'function' && typeof Atomics.wait === 'function') {
-        const sleeper = new Int32Array(new SharedArrayBuffer(4));
-        Atomics.wait(sleeper, 0, 0, Math.min(clockWaitMs, 15));
-      }
-
-      // Re-check ready fds and fire clock
-      for (let i = 0; i < subCount; i += 1) {
-        const ptr = subsPtr + i * subSize;
-        const userdata = view.getBigUint64(ptr, true);
-        const eventType = view.getUint8(ptr + 8);
-        if (eventType === wasi.EVENTTYPE_FD_READ) {
-          const fd = view.getInt32(ptr + 16, true);
-          if (fd === connfd && sockIsReadableFast()) {
-            writePollEvent(view, eventsPtr + emitted * eventSize, userdata, eventType);
-            emitted += 1;
-          } else if (fd === 0 && stdinFd && stdinFd.fd_read_ready()) {
-            writePollEvent(view, eventsPtr + emitted * eventSize, userdata, eventType);
-            emitted += 1;
-          }
-        } else if (eventType === wasi.EVENTTYPE_CLOCK) {
-          writePollEvent(view, eventsPtr + emitted * eventSize, userdata, eventType);
-          emitted += 1;
-        }
-      }
-    }
-
-    view.setUint32(eventCountPtr, emitted, true);
-    return wasi.ERRNO_SUCCESS;
-  };
+  function readable(fd) {
+    if (fd === connfd) return sockIsReadableFast();
+    const obj = instance.fds[fd];
+    return obj && (!obj.fd_read_ready || obj.fd_read_ready());
+  }
+  instance.wasiImport.poll_oneoff = (subs, events, count, nready) =>
+    pollOneoff(instance.inst?.exports?.memory, subs, events, count, nready, wasiNow, readable, stdinFd?.ctrl);
 }
 
 // ---------------------------------------------------------------------------

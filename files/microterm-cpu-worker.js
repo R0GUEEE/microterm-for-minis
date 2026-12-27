@@ -12,6 +12,7 @@ if (typeof SharedArrayBuffer === 'undefined') { try { self.SharedArrayBuffer = n
  */
 
 importScripts('./tinyarm-jit.js');
+importScripts('./microterm-poll.js');
 
 function makeMinimalWasi(memory, cpuIndex, postLog, bootTimeOriginMs) {
   const ERRNO_SUCCESS = 0;
@@ -120,40 +121,8 @@ function makeMinimalWasi(memory, cpuIndex, postLog, bootTimeOriginMs) {
     path_rename: () => ERRNO_NOSYS,
     path_symlink: () => ERRNO_NOSYS,
     path_unlink_file: () => ERRNO_NOSYS,
-    poll_oneoff: (subsPtr, eventsPtr, nsubs, neventsPtr) => {
-      subsPtr >>>= 0;
-      eventsPtr >>>= 0;
-      nsubs >>>= 0;
-      neventsPtr >>>= 0;
-      if (nsubs === 0 || !neventsPtr) return ERRNO_INVAL;
-      const v = new DataView(memory.buffer);
-      let emitted = 0;
-      const sleeper = new Int32Array(new SharedArrayBuffer(4));
-      for (let i = 0; i < nsubs; i += 1) {
-        const ptr = subsPtr + i * 48;
-        const userdata = v.getBigUint64(ptr, true);
-        const type = v.getUint8(ptr + 8);
-        if (type === 0) {
-          const clockId = v.getUint32(ptr + 16, true);
-          const timeout = v.getBigUint64(ptr + 24, true);
-          const flags = v.getUint16(ptr + 40, true);
-          const abs = (flags & 1) !== 0;
-          const now = nowNs(clockId);
-          const deadline = abs ? timeout : now + timeout;
-          if (deadline > now) {
-            const ms = Number((deadline - now + 999999n) / 1000000n);
-            Atomics.wait(sleeper, 0, 0, Math.min(ms, 2147483647));
-          }
-          const ep = eventsPtr + emitted * 32;
-          v.setBigUint64(ep, userdata, true);
-          v.setUint16(ep + 8, ERRNO_SUCCESS, true);
-          v.setUint8(ep + 10, 0);
-          emitted += 1;
-        }
-      }
-      v.setUint32(neventsPtr, emitted, true);
-      return ERRNO_SUCCESS;
-    },
+    poll_oneoff: (subs, events, count, nready) =>
+      pollOneoff(memory, subs, events, count, nready, nowNs),
     proc_exit: (code) => {
       throw new Error(`cpu${cpuIndex} proc_exit(${code})`);
     },

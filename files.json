@@ -91,16 +91,20 @@
    "bytes": 261
   },
   "microterm-cpu-worker.js": {
-   "sha256": "17a600d8a578d62ef068ac377b93084a8a88765459990770ef0aef09ed6397ef",
-   "bytes": 8972
+   "sha256": "288d40b2ea0a771153f57b4e731bd74092665a9fde62c76c9f180706436f1085",
+   "bytes": 7792
   },
   "microterm-ext4-template.mtsparse.gz": {
    "sha256": "7da3e9ad0ef7f9fea1b3fa18ac929ab4b12e24c5c44ab3794ef0f29ab834c0ac",
    "bytes": 900
   },
+  "microterm-poll.js": {
+   "sha256": "ae775e68e3b09cf3af71ef3efc4d4ff7f6459d4afd7a7474f613c70fde02269b",
+   "bytes": 2535
+  },
   "microterm-worker.js": {
-   "sha256": "c099a4bca4981da6d8899562c080ca1ed0ca7e0ee10b956cca0f3d0e2e802e19",
-   "bytes": 90560
+   "sha256": "1400dd3284108dbe9d09c50a8fd51c88c315585b164f7036a59dd4eb79f7e38e",
+   "bytes": 86580
   },
   "opfs-disk-worker.js": {
    "sha256": "ca1bc361f8ba9163feac58bdea6aa84ba5a37a1de1bcfec592675521355c5e1d",
