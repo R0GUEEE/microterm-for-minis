@@ -55,7 +55,7 @@ if (/cpu-worker/.test(self.location)) {
 class MicroTermForMinis extends ComputerProvider {
   static id = 'local.minis.microterm-noctis';
   static name = 'MicroTerm NOCTIS';
-  static version = '1.1.0';
+  static version = '1.2.0';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;
@@ -66,14 +66,20 @@ class MicroTermForMinis extends ComputerProvider {
     notes: 'It is an emulated computer with 0.5 to 1 GB of memory (see `free -m`): slower than a real one, so prefer `apk add` over compiling. It starts as a small Alpine with bash and curl; add python3, git and the like with `apk add`. '
       + 'Installed packages and files stay. TCP, UDP and ping (also traceroute) go out through the phone and only while a command is running; there is no QUIC (HTTP/3), no multicast, and nothing can connect to it from outside. '
       + 'It is paused some minutes after the last command, with everything that runs in the background. '
-      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-checkpoint`, `mt-reset confirm`, `mt-rng`, `mt-clock`.'
+      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-checkpoint`, `mt-reset confirm`, `mt-rng`, `mt-clock`. '
+      + 'On a fresh disk, the Extra Packages, Alpine Mirror, Hostname, Timezone and First-Boot Setup settings are applied once on the first command.'
   };
   static fields = [
     { key: 'system', type: 'text', label: 'Alpine System', required: true, default: ALPINE, help: 'A root file system for arm64 (.tar.gz) from Alpine or a mirror. Used once, for a new computer; its packages come from the same place.' },
     { key: 'source', type: 'text', label: 'Emulator Files', required: true, default: FORK_SOURCE, help: 'The address of the folder with files.json. Needed for the first start only.' },
     { key: 'cores', type: 'number', label: 'CPU Cores', default: 4 },
     { key: 'memory', type: 'number', label: 'Memory (GB)', placeholder: 'Automatic', help: 'From 0.5 to 1. Empty: 1, or 0.5 on an iPhone with 4 GB of memory. Before iOS 26 it is always 0.5. The emulator needs some more on top. With too much for this phone, iOS ends the computer when it fills its memory.' },
-    { key: 'jit', type: 'toggle', label: 'JIT Compilation', default: true, help: 'Programs run several times as fast with it. Leave it on: if iOS ends this computer while it starts, it goes on with less of it by itself.' }
+    { key: 'jit', type: 'toggle', label: 'JIT Compilation', default: true, help: 'Programs run several times as fast with it. Leave it on: if iOS ends this computer while it starts, it goes on with less of it by itself.' },
+    { key: 'mirror', type: 'text', label: 'Alpine Mirror', placeholder: 'Automatic', help: 'Repository base for a new disk, e.g. https://dl-cdn.alpinelinux.org/alpine/v3.25. Empty: derived from Alpine System.' },
+    { key: 'packages', type: 'text', label: 'Extra Packages', placeholder: 'python3 git nodejs', help: 'Alpine packages installed once on the first command after a fresh disk (space or comma separated).' },
+    { key: 'hostname', type: 'text', label: 'Hostname', placeholder: 'Automatic', help: 'Hostname set once on a fresh disk.' },
+    { key: 'timezone', type: 'text', label: 'Timezone', placeholder: 'Automatic', help: 'Timezone such as America/New_York, set once on a fresh disk (installs tzdata).' },
+    { key: 'setup', type: 'text', label: 'First-Boot Setup', placeholder: 'One shell command line', help: 'One shell command line run as root once on a fresh disk after the packages are installed.' }
   ];
   static capabilities = {
     phoneFiles: true, phoneCommands: true, phoneNetwork: 'proxy', stop: true, persistentDisk: true,
@@ -128,7 +134,12 @@ class MicroTermForMinis extends ComputerProvider {
     const url = String(config.system || ALPINE).trim();
     if (!/^https?:\/\//.test(url)) throw new Error('Alpine System is not a web address: ' + url);
     const at = /^(.*\/(?:v\d+\.\d+|edge))\/releases\/[^/]+\/[^/]+$/.exec(url);
-    const repositories = at ? [at[1] + '/main', at[1] + '/community'] : [];
+    let repositories = at ? [at[1] + '/main', at[1] + '/community'] : [];
+    const mirror = String(config.mirror || '').trim().replace(/\/+$/, '');
+    if (mirror) {
+      if (!/^https?:\/\/[A-Za-z0-9._~:/?#@%+=-]+$/.test(mirror)) throw new Error('Alpine Mirror is not a web address');
+      repositories = [mirror + '/main', mirror + '/community'];
+    }
     const file = { url, keep: false };
     if (host.store.get('installed')) return { file, repositories }; // not downloaded again
     const r = await host.fetch(url + '.sha256').catch(() => null);
@@ -252,7 +263,12 @@ class MicroTermForMinis extends ComputerProvider {
     if (list !== kept && (fresh || !page.reused)) host.store.set('files', { ...list, externalWorkers: 'vmgenid-v1' });
     if (bring.length && !page.reused) host.store.set('brought', version);
     if (!page.reused) console.log('machine ready', JSON.stringify(how), 'JIT step', this.jit(config).step);
-    if (how.system) host.store.set('installed', system.file.url);
+    if (how.system) {
+      host.store.set('installed', system.file.url);
+      const spec = this.provisionSpec(config);
+      if (spec && spec.error) throw new Error(spec.error);
+      if (spec) host.store.set('provision', spec);
+    }
     if (how.safeMode) console.warn('the disk could not be used: nothing written now will stay');
     return page;
   }
@@ -362,6 +378,55 @@ class MicroTermForMinis extends ComputerProvider {
     ].join('\n');
   }
 
+  // First-boot provisioning: validated here, executed in the guest on the first
+  // command after a fresh disk, when the phone's network is available.
+  provisionSpec(config) {
+    const packages = String(config.packages || '').trim().split(/[\s,]+/).filter(Boolean);
+    if (packages.length > 40 || packages.some(p => !/^[a-z0-9][a-z0-9+._-]*(@[a-z0-9._-]+)?$/.test(p)))
+      return { error: 'Extra Packages: use Alpine package names separated by spaces' };
+    const mirror = String(config.mirror || '').trim().replace(/\/+$/, '');
+    if (mirror && !/^https?:\/\/[A-Za-z0-9._~:/?#@%+=-]+$/.test(mirror))
+      return { error: 'Alpine Mirror is not a web address' };
+    const hostname = String(config.hostname || '').trim();
+    if (hostname && !/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(hostname))
+      return { error: 'Hostname has invalid characters' };
+    const timezone = String(config.timezone || '').trim();
+    if (timezone && (!/^[A-Za-z0-9_+/-]{1,64}$/.test(timezone) || timezone.includes('..')))
+      return { error: 'Timezone has invalid characters' };
+    const setup = String(config.setup || '').trim();
+    if (setup.length > 4096) return { error: 'First-Boot Setup is too long' };
+    if (!packages.length && !mirror && !hostname && !timezone && !setup) return null;
+    return { packages, mirror, hostname, timezone, setup, tries: 0 };
+  }
+
+  provisionScript(spec) {
+    const sh = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
+    const lines = ['set -e', 'echo "[minis: first-boot setup] starting"'];
+    if (spec.hostname) lines.push(`echo ${sh(spec.hostname)} > /etc/hostname`, `hostname ${sh(spec.hostname)}`);
+    if (spec.timezone) lines.push(
+      'apk add --no-cache tzdata',
+      `test -f /usr/share/zoneinfo/${sh(spec.timezone)}`,
+      `ln -sf /usr/share/zoneinfo/${sh(spec.timezone)} /etc/localtime`,
+      `echo ${sh(spec.timezone)} > /etc/timezone`
+    );
+    if (spec.packages && spec.packages.length) lines.push('apk add --no-cache ' + spec.packages.map(sh).join(' '));
+    if (spec.setup) lines.push('cd / && sh -ec ' + sh(spec.setup));
+    lines.push('echo ok > /etc/.minis-provisioned', 'echo "[minis: first-boot setup] done"');
+    return lines.join('\n');
+  }
+
+  async *runGuest(page, request, ctx) {
+    const id = host.uuid(), output = await page.messages(id);
+    ctx.signal.addEventListener('abort', () => { page.evaluate('stop(arg)', id, KEPT).catch(() => {}); output.return(); });
+    await page.evaluate('run(arg)', { id, request });
+    for await (const m of output) {
+      if (m.o !== undefined) yield { stdout: m.o, base64: true };
+      else if (m.e !== undefined) yield { stderr: m.e, base64: true };
+      else if (m.failed !== undefined) throw new Error(m.failed);
+      else { yield { exit: m.x }; return; }
+    }
+  }
+
   async *exec(req, ctx) {
     const command = req.command.trim();
     if (/^mt-/.test(command)) {
@@ -380,15 +445,23 @@ class MicroTermForMinis extends ComputerProvider {
       yield { stderr: '[This computer now runs without JIT compilation, several times as slow: the page it runs in had ended while it started. JIT is tried again in a week, or as soon as JIT Compilation has been switched off and on in the computer\'s settings.]\n' };
     }
     const request = Object.assign(this.request(req, ctx), { command: req.command });
-    const id = host.uuid(), output = await page.messages(id);
-    ctx.signal.addEventListener('abort', () => { page.evaluate('stop(arg)', id, KEPT).catch(() => {}); output.return(); });
-    await page.evaluate('run(arg)', { id, request });
-    for await (const m of output) {
-      if (m.o !== undefined) yield { stdout: m.o, base64: true };
-      else if (m.e !== undefined) yield { stderr: m.e, base64: true };
-      else if (m.failed !== undefined) throw new Error(m.failed);
-      else { yield { exit: m.x }; return; }
+    const pending = host.store.get('provision');
+    if (pending) {
+      yield { stderr: '[minis: first-boot setup]\n' };
+      let done = 1;
+      for await (const m of this.runGuest(page, Object.assign({}, request, { command: this.provisionScript(pending) }), ctx)) {
+        if (m.exit !== undefined) done = m.exit;
+        else yield m;
+      }
+      if (done === 0) host.store.delete('provision');
+      else {
+        if ((pending.tries || 0) >= 2) host.store.delete('provision');
+        else host.store.set('provision', Object.assign({}, pending, { tries: (pending.tries || 0) + 1 }));
+        yield { stderr: '[minis: first-boot setup failed; retry on the next command]\n', exit: done };
+        return;
+      }
     }
+    for await (const m of this.runGuest(page, request, ctx)) yield m;
   }
 
   // The computer's screen: bash on a terminal, until it is closed.

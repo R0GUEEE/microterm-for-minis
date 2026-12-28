@@ -34,6 +34,18 @@ These run as chat commands on the computer and are handled by the provider befor
 
 Unknown `mt-*` names pass through to the guest as normal shell commands.
 
+## First-boot provisioning
+
+A new computer starts from the Alpine minirootfs. Five optional settings in **Settings → Computers** apply once on the first command after a fresh disk:
+
+- **Alpine Mirror** — repository base for `/etc/apk/repositories` (for example `https://dl-cdn.alpinelinux.org/alpine/v3.25`). Empty derives it from Alpine System.
+- **Extra Packages** — space- or comma-separated Alpine packages installed with `apk add --no-cache`.
+- **Hostname** — written to `/etc/hostname` and applied with `hostname`.
+- **Timezone** — a zoneinfo name such as `America/New_York`; installs `tzdata` and links `/etc/localtime`.
+- **First-Boot Setup** — one shell command line run as root after the packages are installed (supports `&&`, `;`, pipes).
+
+Provisioning runs before the first requested command, with the phone's network active. If it fails, the setting is retried on the next command up to three times. Changes to these settings do not run on a disk that was already installed; wipe with `mt-reset confirm` to apply them to a fresh system.
+
 ## Install
 
 1. In a compatible iOS build of Minis, open **Settings → Computers → + → Add a Custom Computer Provider**. Review [provider.js](provider.js) and import this address:
