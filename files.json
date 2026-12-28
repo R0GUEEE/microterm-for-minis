@@ -90,17 +90,25 @@
    "sha256": "5475aef9e88bddcf636714a975f5bf0f858ee86badab98f784e92d229869ff5f",
    "bytes": 261
   },
+  "microterm-clock.js": {
+   "sha256": "a618c65914dcf54e4e8c2c565714537b12aa0e09091e0bf066bc66f9a42f53e6",
+   "bytes": 7777
+  },
   "microterm-cpu-worker.js": {
-   "sha256": "17a600d8a578d62ef068ac377b93084a8a88765459990770ef0aef09ed6397ef",
-   "bytes": 8972
+   "sha256": "1710602f4705027c49ceaae5f26c984c0c2cb0ad0ab2e2610a97d8569e9b79f5",
+   "bytes": 9611
   },
   "microterm-ext4-template.mtsparse.gz": {
    "sha256": "7da3e9ad0ef7f9fea1b3fa18ac929ab4b12e24c5c44ab3794ef0f29ab834c0ac",
    "bytes": 900
   },
+  "microterm-poll.js": {
+   "sha256": "ae775e68e3b09cf3af71ef3efc4d4ff7f6459d4afd7a7474f613c70fde02269b",
+   "bytes": 2535
+  },
   "microterm-worker.js": {
-   "sha256": "c099a4bca4981da6d8899562c080ca1ed0ca7e0ee10b956cca0f3d0e2e802e19",
-   "bytes": 90560
+   "sha256": "8cac6931d79ccbb6ef4612e283162fdf0a59ef086dbc4d8d8907d4a76a1831a9",
+   "bytes": 88949
   },
   "opfs-disk-worker.js": {
    "sha256": "ca1bc361f8ba9163feac58bdea6aa84ba5a37a1de1bcfec592675521355c5e1d",
@@ -123,12 +131,12 @@
    "bytes": 1210666
   },
   "tinyarm-jit.js": {
-   "sha256": "596dd1d94ff680f480daea6158962f700acf273a405aead73333a909196b7cac",
-   "bytes": 17844
+   "sha256": "4f2ed12d236e2dc82e0bb11a261c0084496e225898ab73f616041f19aa714980",
+   "bytes": 17695
   },
   "tinyarm.wasm": {
-   "sha256": "720bf48260e844f918629c15b4ac5c2324ce00b0846a83668ca2ac39c00ee132",
-   "bytes": 2940350
+   "sha256": "9be46e796f2c018f519c4446c47be4197760dfd2f65b21c19f76126642afc25d",
+   "bytes": 2944606
   }
  }
 }
