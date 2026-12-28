@@ -56,7 +56,7 @@ if (/cpu-worker/.test(self.location)) {
 class MicroTermForMinis extends ComputerProvider {
   static id = 'local.minis.microterm-noctis';
   static name = 'MicroTerm NOCTIS';
-  static version = '1.4.1';
+  static version = '1.5.0';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;
@@ -68,7 +68,7 @@ class MicroTermForMinis extends ComputerProvider {
     notes: 'It is an emulated computer with 0.5 to 1 GB of memory (see `free -m`): slower than a real one, so prefer `apk add` over compiling. It starts as a small Alpine with bash and curl; add python3, git and the like with `apk add`. '
       + 'Installed packages and files stay. TCP, UDP and ping (also traceroute) go out through the phone and only while a command is running; there is no QUIC (HTTP/3), no multicast, and nothing can connect to it from outside. '
       + 'It is paused some minutes after the last command, with everything that runs in the background. '
-      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-diag`, `mt-disk`, `mt-trim`, `mt-backup`, `mt-restore`, `mt-checkpoint`, `mt-reset confirm`, `mt-packages`, `mt-mirror`, `mt-tail`, `mt-rng`, `mt-clock`. '
+      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-diag`, `mt-disk`, `mt-trim`, `mt-backup`, `mt-restore`, `mt-checkpoint`, `mt-reset confirm`, `mt-packages`, `mt-mirror`, `mt-tail`, `mt-info`, `mt-services`, `mt-quota`, `mt-net`, `mt-rng`, `mt-clock`. '
       + 'On a fresh disk, the Extra Packages, Alpine Mirror, Hostname, Timezone and First-Boot Setup settings are applied once on the first command.'
   };
   static fields = [
@@ -345,6 +345,10 @@ class MicroTermForMinis extends ComputerProvider {
       'mt-packages [pkg...]     list installed packages, or install Alpine packages',
       'mt-mirror [URL|--reset]  show or set /etc/apk/repositories (--update refreshes)',
       'mt-tail [lines]          follow the guest kernel log (default 20)',
+      'mt-info                  OS, kernel, uptime, hostname and package count',
+      'mt-services [action]     list services or run rc-service status/start/stop/restart',
+      'mt-quota [path]          largest directories under a path (default /run/data)',
+      'mt-net [host]            addresses, routes, resolver and optional HTTP check',
       'mt-rng                   host TRNG counters per CPU',
       'mt-clock                 clock and VMGenID reseed events'
     ].join('\n'));
@@ -448,6 +452,28 @@ class MicroTermForMinis extends ComputerProvider {
     }
     const tail = /^mt-tail(?:\s+(\d+))?$/.exec(command);
     if (tail) return { guest: 'tail -n ' + Math.max(1, Math.min(Number(tail[1] || 20), 500)) + ' -f /dev/kmsg' };
+    if (command === 'mt-info') return { guest: '. /etc/os-release; echo "os: $PRETTY_NAME"; echo "kernel: $(uname -r)"; echo "arch: $(uname -m)"; echo "hostname: $(hostname)"; echo "uptime: $(cat /proc/uptime)"; echo "packages: $(apk info 2>/dev/null | wc -l)"; df -h /run/data 2>/dev/null || df -h /' };
+    if (command === 'mt-services' || /^mt-services\s+/.test(command)) {
+      const args = command.slice('mt-services'.length).trim().split(/\s+/).filter(Boolean);
+      if (!args.length) return { guest: 'rc-service -l 2>/dev/null | head -n 80' };
+      if (args[0] === 'status' && args.length === 1) return { guest: 'rc-status -a 2>/dev/null || rc-status' };
+      const actions = ['status', 'start', 'stop', 'restart'];
+      if (args.length !== 2 || !actions.includes(args[0]) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(args[1]))
+        return result('usage: mt-services [status|start NAME|stop NAME|restart NAME]', true);
+      return { guest: 'rc-service ' + shellQuote(args[1]) + ' ' + args[0] };
+    }
+    if (command === 'mt-quota' || /^mt-quota\s+/.test(command)) {
+      const path = command.slice('mt-quota'.length).trim() || '/run/data';
+      if (!/^\/[A-Za-z0-9._/+@-]*$/.test(path) || path.includes('..'))
+        return result('usage: mt-quota [path] — an absolute path without ..', true);
+      return { guest: 'du -h -d 2 ' + shellQuote(path.replace(/\/+$/, '') || '/') + ' 2>/dev/null | sort -h | tail -n 30' };
+    }
+    if (command === 'mt-net' || /^mt-net\s+/.test(command)) {
+      const host = command.slice('mt-net'.length).trim();
+      if (host && !/^[A-Za-z0-9._/-]{1,128}$/.test(host)) return result('usage: mt-net [host]', true);
+      const base = 'ip addr show; ip route; cat /etc/resolv.conf; nft list ruleset 2>/dev/null | head -n 30';
+      return { guest: host ? base + '; curl -I -m 8 ' + shellQuote('https://' + host) : base };
+    }
     return null;
   }
 

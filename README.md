@@ -38,6 +38,10 @@ These run as chat commands on the computer and are handled by the provider befor
 - `mt-packages [pkg...]` — list installed packages, or install validated Alpine packages with `apk add --no-cache`.
 - `mt-mirror [URL|--reset] [--update]` — show or replace `/etc/apk/repositories` on an existing disk; `--reset` derives it from the settings, `--update` refreshes the apk index.
 - `mt-tail [lines]` — follow the guest kernel log (`/dev/kmsg`), default 20 lines; stop the command to end it.
+- `mt-info` — OS, kernel, architecture, hostname, uptime, installed package count and data disk usage.
+- `mt-services [status|start NAME|stop NAME|restart NAME]` — list OpenRC services, show runlevels, or control one service.
+- `mt-quota [path]` — largest directories under a path (default `/run/data`).
+- `mt-net [host]` — addresses, routes, resolver and nftables rules, plus an optional HTTPS `curl -I` probe.
 - `mt-rng` and `mt-clock` — upstream Enhanced entropy counters and clock/VMGenID reseed events.
 
 Unknown `mt-*` names pass through to the guest as normal shell commands.

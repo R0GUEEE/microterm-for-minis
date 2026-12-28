@@ -85,11 +85,11 @@ const before = w.calls.length;
 r = await joined('mt-status');
 const status = JSON.parse(r.text);
 check('mt-status exits 0 and connects', r.exit === 0 && w.calls.length > before);
-check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.4.1' && status.jitStep === 0, status.provider);
+check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.5.0' && status.jitStep === 0, status.provider);
 check('mt-status includes clock, rng, boot, jobs', status.clock.build === 'abc' && status.rng.counters[0].calls === 7 && status.boot.diskMB === 512 && status.jobs === 0, status);
 
 r = await joined('mt-status --text');
-check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.4.1') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
+check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.5.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
 
 r = await joined('mt-log 7');
 check('mt-log forwards the line limit', r.exit === 0 && r.text === 'a\nb\nc\n' && w.calls.at(-1)[1] === 7, r.text);
@@ -133,6 +133,32 @@ r = await joined('mt-tail 50');
 check('mt-tail follows the kernel log', r.exit === 0 && w.runs.at(-1).command === 'tail -n 50 -f /dev/kmsg', w.runs.at(-1));
 r = await joined('mt-tail 9999');
 check('mt-tail clamps the line count', r.exit === 0 && w.runs.at(-1).command === 'tail -n 500 -f /dev/kmsg', w.runs.at(-1));
+
+r = await joined('mt-info');
+check('mt-info reports OS, kernel and uptime', r.exit === 0 && w.runs.at(-1).command.includes('. /etc/os-release') && w.runs.at(-1).command.includes('/proc/uptime'), w.runs.at(-1));
+
+r = await joined('mt-services');
+check('mt-services lists services', r.exit === 0 && w.runs.at(-1).command === 'rc-service -l 2>/dev/null | head -n 80', w.runs.at(-1));
+r = await joined('mt-services status');
+check('mt-services status runs rc-status -a', r.exit === 0 && w.runs.at(-1).command.includes('rc-status -a'), w.runs.at(-1));
+r = await joined('mt-services start sshd');
+check('mt-services start quotes the service name', r.exit === 0 && w.runs.at(-1).command === "rc-service 'sshd' start", w.runs.at(-1));
+r = await joined('mt-services stop bad; name');
+check('mt-services rejects invalid names', r.exit === 1 && r.text.includes('usage: mt-services'), r.text);
+
+r = await joined('mt-quota');
+check('mt-quota defaults to /run/data', r.exit === 0 && w.runs.at(-1).command === "du -h -d 2 '/run/data' 2>/dev/null | sort -h | tail -n 30", w.runs.at(-1));
+r = await joined('mt-quota /root/cache/');
+check('mt-quota accepts an absolute path', r.exit === 0 && w.runs.at(-1).command.includes("'/root/cache'"), w.runs.at(-1));
+r = await joined('mt-quota ../etc');
+check('mt-quota rejects traversal', r.exit === 1 && r.text.includes('usage: mt-quota'), r.text);
+
+r = await joined('mt-net');
+check('mt-net reports links, routes and resolver', r.exit === 0 && w.runs.at(-1).command.includes('ip addr show') && w.runs.at(-1).command.includes('nft list ruleset'), w.runs.at(-1));
+r = await joined('mt-net example.com');
+check('mt-net probes a host over HTTPS', r.exit === 0 && w.runs.at(-1).command.includes("curl -I -m 8 'https://example.com'"), w.runs.at(-1));
+r = await joined('mt-net bad;host');
+check('mt-net rejects invalid hostnames', r.exit === 1 && r.text.includes('usage: mt-net'), r.text);
 
 // Unknown mt-* names must reach the guest.
 let ran = false;
