@@ -24,6 +24,10 @@ Alpine Linux is not included. At first start the phone downloads the Alpine mini
 
 Not included in this distribution: runc, vmtouch, and the optional precompiled code cache (`jit-lib.*`) that earlier builds used.
 
+## Runtime changes in this revision
+
+The MicroTerm workers share a WASI deadline loop and a guarded monotonic clock; the TinyARM JIT host preserves that clock. TinyARM adds a virtual SMCCC TRNG backed by Web Crypto, a VM Generation ID interrupt and fresh device-tree seeds. See the corresponding patches and `src/*.zig`. The guest kernel, init and boot image are unchanged.
+
 ## Changes made to upstream files
 
 The following changes are marked in each file. Each modified JavaScript file starts with a `Modified for the Minis iPhone provider` comment that names the upstream project. `tinyarm.wasm` is binary and cannot carry a comment; this section is its modification notice.
