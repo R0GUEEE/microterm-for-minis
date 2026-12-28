@@ -18,7 +18,7 @@
 //   the machine has no network card, its connections, datagrams and pings
 //   are made by the phone.
 
-const FORK_SOURCE = 'https://raw.githubusercontent.com/nicholas-1vbw/microterm-for-minis/enhanced';
+const FORK_SOURCE = 'https://raw.githubusercontent.com/R0GUEEE/microterm-for-minis/enhanced';
 // Only the two Enhanced defaults from before manifest discovery. Leave user mirrors alone.
 const OLD_SOURCES = [
   'https://raw.githubusercontent.com/xwl2256-commits/microterm-for-minis/166b5712aab28ff9fdf99e2b963db01210205925',
@@ -53,9 +53,9 @@ if (/cpu-worker/.test(self.location)) {
 }` : '');
 
 class MicroTermForMinis extends ComputerProvider {
-  static id = 'local.minis.microterm-enhanced';
-  static name = 'MicroTerm Enhanced';
-  static version = '1.0.2';
+  static id = 'local.minis.microterm-noctis';
+  static name = 'MicroTerm NOCTIS';
+  static version = '1.1.0';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;
@@ -65,7 +65,8 @@ class MicroTermForMinis extends ComputerProvider {
     platform: 'linux', arch: 'arm64', shell: '/bin/bash', home: '/root', packageManager: 'apk',
     notes: 'It is an emulated computer with 0.5 to 1 GB of memory (see `free -m`): slower than a real one, so prefer `apk add` over compiling. It starts as a small Alpine with bash and curl; add python3, git and the like with `apk add`. '
       + 'Installed packages and files stay. TCP, UDP and ping (also traceroute) go out through the phone and only while a command is running; there is no QUIC (HTTP/3), no multicast, and nothing can connect to it from outside. '
-      + 'It is paused some minutes after the last command, with everything that runs in the background.'
+      + 'It is paused some minutes after the last command, with everything that runs in the background. '
+      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-checkpoint`, `mt-reset confirm`, `mt-rng`, `mt-clock`.'
   };
   static fields = [
     { key: 'system', type: 'text', label: 'Alpine System', required: true, default: ALPINE, help: 'A root file system for arm64 (.tar.gz) from Alpine or a mirror. Used once, for a new computer; its packages come from the same place.' },
@@ -297,17 +298,82 @@ class MicroTermForMinis extends ComputerProvider {
     return request;
   }
 
+  // Provider commands that report on or manage the machine without a guest shell.
+  // Unknown `mt-*` names fall through to the guest as ordinary commands.
+  async control(command, ctx) {
+    const result = (text, error) => ({ text, error: !!error });
+    if (command === 'mt-help') return result([
+      'mt-help                 list these commands',
+      'mt-status [--text]       machine, JIT, entropy, boot and snapshot status',
+      'mt-log [lines]           recent boot and console messages (default 40)',
+      'mt-checkpoint            save the machine state now (no commands running)',
+      'mt-reset confirm         wipe the disk and snapshots, start fresh next time',
+      'mt-rng                   host TRNG counters per CPU',
+      'mt-clock                 clock and VMGenID reseed events'
+    ].join('\n'));
+    if (command === 'mt-rng' || command === 'mt-clock') {
+      const page = await this.connect(ctx);
+      return result(await page.evaluate(command === 'mt-rng' ? 'JSON.stringify(rngReport())' : 'JSON.stringify(mtClock)', null, { signal: ctx.signal }));
+    }
+    if (command === 'mt-status' || command === 'mt-status --text') {
+      const page = await this.connect(ctx);
+      const status = JSON.parse(await page.evaluate('JSON.stringify(mtStatus())', null, { signal: ctx.signal }));
+      const report = {
+        provider: { id: this.constructor.id, name: this.constructor.name, version: this.constructor.version },
+        jitStep: this.jit(ctx.config).step,
+        ...status
+      };
+      return result(command.endsWith('--text') ? this.mtText(report) : JSON.stringify(report));
+    }
+    const log = /^mt-log(?:\s+(\d+))?$/.exec(command);
+    if (log) {
+      const page = await this.connect(ctx);
+      const lines = JSON.parse(await page.evaluate('JSON.stringify(mtLog(arg))', Number(log[1] || 40), { signal: ctx.signal }));
+      return result(lines.length ? lines.join('\n') : '(no boot or console messages)', !lines.length);
+    }
+    if (command === 'mt-checkpoint') {
+      const page = await this.connect(ctx);
+      return result(await page.evaluate('mtCheckpoint().then(JSON.stringify)', null, { signal: ctx.signal, timeout: 15000 }));
+    }
+    if (command === 'mt-reset' || /^mt-reset\s+/.test(command)) {
+      if (command !== 'mt-reset confirm') return result('usage: mt-reset confirm — wipes the disk and snapshots; installed packages and files are lost', true);
+      const page = await this.connect(ctx);
+      const done = await page.evaluate('mtReset().then(JSON.stringify)', null, { signal: ctx.signal, timeout: 20000 });
+      await page.close().catch(() => {});
+      this.page = null;
+      host.store.delete('installed');
+      return result(done);
+    }
+    return null;
+  }
+
+  mtText(r) {
+    const c = r.clock || {}, boot = r.boot || {}, rng = r.rng || {}, snap = r.checkpoint;
+    const calls = (rng.counters || []).reduce((n, x) => n + x.calls, 0);
+    const bytes = (rng.counters || []).reduce((n, x) => n + x.bytes, 0);
+    return [
+      `${r.provider.name} ${r.provider.version} (${r.provider.id})`,
+      `cores ${c.cores ?? '?'}, memory ${c.memoryMB ? c.memoryMB + ' MiB' : '?'}, disk ${boot.diskMB ? boot.diskMB + ' MiB' : '?'}, JIT step ${c.jitStep ?? r.jitStep}`,
+      `boot ${boot.resumed ? 'resumed' : 'cold'}, prepare ${boot.prepare ?? '?'} ms, boot ${boot.boot ?? '?'} ms, safe mode ${boot.safeMode ? 'yes' : 'no'}`,
+      `jobs ${r.jobs}, uptime ${r.uptimeMs} ms, log lines ${r.logLines}`,
+      `reseed ${c.resumeReseed || (c.events && c.events.length ? c.events.length + ' events' : 'none')}`,
+      `entropy ${calls} calls, ${bytes} bytes`,
+      `checkpoint ${snap ? snap.snapshotBytes + ' bytes (' + snap.ms + ' ms)' : 'not saved by mt-checkpoint yet'}`
+    ].join('\n');
+  }
+
   async *exec(req, ctx) {
+    const command = req.command.trim();
+    if (/^mt-/.test(command)) {
+      const done = await this.control(command, ctx);
+      if (done) {
+        yield { [done.error ? 'stderr' : 'stdout']: done.text + '\n' };
+        yield { exit: done.error ? 1 : 0 };
+        return;
+      }
+    }
     const page = await this.connect(ctx);
     if (ctx.signal.aborted) return;
-    if (req.command.trim() === 'mt-rng') {
-      const report = await page.evaluate('JSON.stringify(rngReport())', null, { signal: ctx.signal });
-      yield { stdout: report + '\n' }; yield { exit: 0 }; return;
-    }
-    if (req.command.trim() === 'mt-clock') {
-      const report = await page.evaluate('JSON.stringify(mtClock)', null, { signal: ctx.signal });
-      yield { stdout: report + '\n' }; yield { exit: 0 }; return;
-    }
     const jit = this.jit(ctx.config);
     if (ctx.config.jit !== false && jit.step === 2 && !jit.told) {
       host.store.set('jit', Object.assign(host.store.get('jit'), { told: true }));

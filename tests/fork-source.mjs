@@ -7,7 +7,7 @@ import { join } from 'node:path';
 const dir = process.argv[2] || '.';
 const code = readFileSync(join(dir, 'provider.js'), 'utf8');
 const list = JSON.parse(readFileSync(join(dir, 'files.json')));
-const base = 'https://raw.githubusercontent.com/nicholas-1vbw/microterm-for-minis/enhanced';
+const base = 'https://raw.githubusercontent.com/R0GUEEE/microterm-for-minis/enhanced';
 const old = 'https://raw.githubusercontent.com/xwl2256-commits/microterm-for-minis/';
 const mirror = 'https://mirror.example.net/assets';
 const pack = 'microterm-enhanced';
@@ -35,7 +35,7 @@ for (const [addr, expected] of [[base,base],[mirror,mirror],
         assert.equal(files[key].sha256,meta.sha256);
         assert.equal(digest(readFileSync(join(dir,'files',name))),meta.sha256);
       }
-      if (!opens && expected===base) assert(files['place1/tinyarm.wasm'].url.startsWith('https://cdn.jsdelivr.net/gh/nicholas-1vbw/'));
+      if (!opens && expected===base) assert(files['place1/tinyarm.wasm'].url.startsWith('https://cdn.jsdelivr.net/gh/R0GUEEE/'));
       return {reused:false,messages:async()=>[],evaluate:async(c,a)=>{
         if(c==='resumes') return false;
         if(c==='JSON.stringify(mtClock)' || c==='JSON.stringify(rngReport())') return '{}';
@@ -52,7 +52,7 @@ for (const [addr, expected] of [[base,base],[mirror,mirror],
   };
   const ctx=vm.createContext({host,console,ComputerProvider:class{},registerComputerProvider:c=>C=c});
   vm.runInContext(code,ctx);
-  assert.equal(C.id,'local.minis.microterm-enhanced');
+  assert.equal(C.id,'local.minis.microterm-noctis');
   assert.equal(C.fields.find(f=>f.key==='source').default,base);
   for(let i=0;i<2;i++) {
     const config={source:addr,memory:0.75,cores:4};

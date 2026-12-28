@@ -9,7 +9,8 @@ function join(list) { const r = new Uint8Array(list.reduce((n, u) => n + u.lengt
 
 // ---- the emulator's console pipe: lines "\x1eMTMUX1|kind|channel|payload"
 const RING = 1 << 20, PORT = 64;
-let vm = null, ring, ringCtl, consoleTail = '', saved = null, stopped = null;
+let vm = null, disk = null, ring, ringCtl, consoleTail = '', saved = null, stopped = null;
+let bootNotes = [], mtBoot = null, lastCheckpoint = null;
 const events = { up: null, mode: null };
 const once = name => new Promise(ok => { events[name] = ok; });
 
@@ -409,7 +410,7 @@ async function boot({ manifest, build, jitStep, cores, memoryMB, diskMB, reposit
   if (navigator.storage.persist) await navigator.storage.persist().catch(() => {});
   await bringFiles(bring || [], places || 1);
   const diskCtl = new SharedArrayBuffer(64), diskData = new SharedArrayBuffer(2 << 20), link = new MessageChannel();
-  const disk = new Worker('opfs-disk-worker.js');
+  disk = new Worker('opfs-disk-worker.js');
   const ready = await new Promise((ok, no) => {
     disk.onerror = e => no(new Error('disk worker: ' + e.message));
     disk.onmessage = e => e.data.type === 'ready' ? ok(e.data) : e.data.type === 'error' && no(new Error('disk: ' + e.data.error));
@@ -479,11 +480,78 @@ async function boot({ manifest, build, jitStep, cores, memoryMB, diskMB, reposit
   // Programs that ask for much more memory than they use (cargo: 512 MB at its
   // start) would be refused on a small machine.
   await Promise.race([quietly('echo 1 > /proc/sys/vm/overcommit_memory'), dead, sleep(5000)]);
+  bootNotes = notes;
   Object.assign(mtClock, { build, jitStep, cores, memoryMB, resumed: how.resumedFromSnapshot, safeMode: !!h.safeMode });
-  return { clock: mtClock, version: h.version, system, resumed: how.resumedFromSnapshot, prepare: Math.round(t1 - t0), boot: Math.round(t2 - t1), diskMB: Math.round(ready.sizeBytes / 1048576), safeMode: h.safeMode, notes };
+  mtBoot = { prepare: Math.round(t1 - t0), boot: Math.round(t2 - t1), diskMB: Math.round(ready.sizeBytes / 1048576), resumed: !!how.resumedFromSnapshot, safeMode: !!h.safeMode, systemBytes: system && system.bytes };
+  return { clock: mtClock, version: h.version, system, resumed: how.resumedFromSnapshot, prepare: mtBoot.prepare, boot: mtBoot.boot, diskMB: mtBoot.diskMB, safeMode: h.safeMode, notes };
 }
 let booting = null;
 const start = arg => booting = booting || boot(arg);
+
+// ---- control plane for the provider's mt-* commands
+function mtStatus() {
+  return {
+    clock: mtClock,
+    rng: rngStats ? rngReport() : null,
+    boot: mtBoot,
+    jobs: jobs.size,
+    stopped: stopped || null,
+    uptimeMs: Math.round(performance.now()),
+    logLines: bootNotes.length + consoleTail.split('\n').filter(Boolean).length,
+    checkpoint: lastCheckpoint,
+    figures: figures && performance.now() - asked < 10000 ? figures : null
+  };
+}
+function mtLog(limit) {
+  const n = Math.max(1, Math.min(Math.trunc(Number(limit)) || 40, 400));
+  return [...bootNotes, ...consoleTail.split('\n')].filter(Boolean).slice(-n);
+}
+function mtSync() {
+  return new Promise((ok, fail) => {
+    const num = nextId; nextId += 2;
+    const timer = setTimeout(() => fail(new Error('guest sync timed out')), 4000);
+    const s = stream(num, t => { if (t === CLOSE) { clearTimeout(timer); ok(true); } });
+    frame(OPEN, num, enc.encode('{"k":"sync"}'));
+  });
+}
+let checkpointBusy = false;
+async function mtCheckpoint(limit = 9000) {
+  if (checkpointBusy) throw new Error('a checkpoint is already running');
+  if (!booting || jobs.size || stopped) throw new Error('the machine is busy: stop running commands before a checkpoint');
+  await booting;
+  checkpointBusy = true;
+  try {
+    const synced = await mtSync().catch(() => false);
+    const t = performance.now(), done = new Promise(ok => { saved = ok; });
+    feed('S|0|/snap/snapshot.bin');
+    const r = await Promise.race([done, sleep(Math.max(0, Math.min(Number(limit) || 9000, 9000)))]);
+    if (!r || !r.ok) throw new Error('the checkpoint did not finish in time');
+    lastCheckpoint = { ok: true, synced: !!synced, ms: Math.round(performance.now() - t), bytes: r.snapshotBytes };
+    return lastCheckpoint;
+  } finally { checkpointBusy = false; }
+}
+async function mtReset() {
+  if (!booting || jobs.size) throw new Error('the machine is busy: stop running commands before a reset');
+  await booting;
+  const answer = await new Promise(ok => {
+    const on = e => {
+      if (e.data && (e.data.type === 'wiped' || e.data.type === 'wipe-error')) {
+        disk.removeEventListener('message', on);
+        ok(e.data);
+      }
+    };
+    disk.addEventListener('message', on);
+    disk.postMessage({ type: 'wipe' });
+    setTimeout(() => { disk.removeEventListener('message', on); ok({ type: 'wipe-timeout' }); }, 5000);
+  });
+  if (answer.type !== 'wiped') throw new Error('the disk could not be wiped: ' + (answer.error || answer.type));
+  localStorage.clear();
+  bootNotes = ['disk wiped by mt-reset'];
+  consoleTail = '';
+  mtBoot = null;
+  lastCheckpoint = null;
+  return { ok: true };
+}
 
 // Closed for being idle: the whole machine is saved, and goes on from there.
 // Should that fail, the disk is still good: the next start boots from it.

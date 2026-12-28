@@ -1,6 +1,8 @@
-# MicroTerm Enhanced
+# MicroTerm NOCTIS
 
-Fork of [MicroTerm for Minis](https://github.com/xwl2256-commits/microterm-for-minis). The provider version follows upstream. Fork revisions are Git commits, not upstream releases. This branch has one installer, one manifest and one emulator. The asset source is the root of `enhanced`; the upstream loader resolves `files.json` and `files/` there.
+Fork of [MicroTerm Enhanced](https://github.com/nicholas-1vbw/microterm-for-minis), itself a fork of [MicroTerm for Minis](https://github.com/xwl2256-commits/microterm-for-minis). The provider version follows upstream. Fork revisions are Git commits, not upstream releases. This branch has one installer, one manifest and one emulator. The asset source is the root of `enhanced`; the upstream loader resolves `files.json` and `files/` there.
+
+This fork installs as a separate computer provider (`local.minis.microterm-noctis`), so it does not replace or interfere with an existing MicroTerm Enhanced computer. Its emulator files come from `R0GUEEE/microterm-for-minis`, while the prebuilt kernel, Alpine boot image and TinyARM assets remain the pinned upstream ones.
 
 **Existing Enhanced users:** back up your files and import the URL below into the existing provider. Do not delete your computer. The disk ID is preserved. The first start needs a connection to populate the external Worker cache. The two old default URLs migrate at runtime; custom mirrors must serve this fork's files. For an update with the same version number, re-import the installer if its file changed, then run the computer test to refresh `files.json` and its assets. If the installer is unchanged, the computer test alone is enough. A different Wasm build cold boots rather than resuming an incompatible snapshot.
 
@@ -19,15 +21,28 @@ Run Alpine Linux (arm64) locally in [Minis](https://github.com/OpenMinis/OpenMin
 - TRIM removes fully discarded extent files and truncates discarded tails. It leaves free ranges in the middle of a file alone. The virtual capacity, 8 MiB extent format and existing disks are unchanged. This is not a reset and does not clear snapshots or caches.
 - `fstrim` reports what Linux submitted, not how many bytes OPFS or iOS reclaimed. Snapshots are counted separately from the data disk. There is no new button in Minis Settings.
 
+## Control commands
+
+These run as chat commands on the computer and are handled by the provider before the guest shell, so they work even when the machine is idle:
+
+- `mt-help` — list the control commands.
+- `mt-status` — JSON report with provider identity, cores, memory, disk size, JIT step, boot timing, entropy counters, active jobs, last checkpoint and guest resource figures when recent. `mt-status --text` prints a short summary.
+- `mt-log [lines]` — last boot and console messages (default 40, maximum 400).
+- `mt-checkpoint` — sync the guest and save the machine state now, instead of waiting for the idle suspend. Refuses while commands are running.
+- `mt-reset confirm` — wipe the ext4 disk and cached VM snapshot and close the page; the next command cold boots a fresh Alpine system. Requires `confirm` and deletes installed packages and files.
+- `mt-rng` and `mt-clock` — upstream Enhanced entropy counters and clock/VMGenID reseed events.
+
+Unknown `mt-*` names pass through to the guest as normal shell commands.
+
 ## Install
 
 1. In a compatible iOS build of Minis, open **Settings → Computers → + → Add a Custom Computer Provider**. Review [provider.js](provider.js) and import this address:
 
    ```text
-   https://raw.githubusercontent.com/nicholas-1vbw/microterm-for-minis/enhanced/provider.js
+   https://raw.githubusercontent.com/R0GUEEE/microterm-for-minis/enhanced/provider.js
    ```
 
-2. Add a computer using **MicroTerm Enhanced**. **Enable Phone Network before running the first command.** It is off by default. Initial setup needs it to install bash, curl and networking tools, even if the built-in test passes without it.
+2. Add a computer using **MicroTerm NOCTIS**. **Enable Phone Network before running the first command.** It is off by default. Initial setup needs it to install bash, curl and networking tools, even if the built-in test passes without it.
 3. Select the computer in a chat. Run `uname -m` (expect `aarch64`) and `cat /etc/alpine-release`. To add tools, run `apk add python3 nodejs npm git`.
 
 Use Wi-Fi for setup. The first start fetches about 14 MB from this repo, then the Alpine minirootfs and packages from [Alpine Linux](https://alpinelinux.org/) or your configured mirror. Only use sources you trust: a checksum in a downloaded manifest detects corruption, not a malicious publisher.
