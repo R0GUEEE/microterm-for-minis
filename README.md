@@ -40,6 +40,7 @@ These run as chat commands on the computer and are handled by the provider befor
 - `mt-events [lines] [--json]` — recent machine events (boot, snapshot, suspend, checkpoint, reboot, reset, trim, reseed); also included in `mt-diag`.
 - `mt-reset confirm` — wipe the ext4 disk and cached VM snapshot and close the page; the next command cold boots a fresh Alpine system. Requires `confirm` and deletes installed packages and files.
 - `mt-packages [pkg...]` — list installed packages, or install validated Alpine packages with `apk add --no-cache`.
+- `mt-provision [--status]` — re-apply the provisioning settings on an existing disk, or report what is configured.
 - `mt-mirror [URL|--reset] [--update]` — show or replace `/etc/apk/repositories` on an existing disk; `--reset` derives it from the settings, `--update` refreshes the apk index.
 - `mt-tail [lines]` — follow the guest kernel log (`/dev/kmsg`), default 20 lines; stop the command to end it.
 - `mt-info [--json]` — OS, kernel, architecture, hostname, uptime, installed package count and data disk usage; `--json` returns the native agent report.
@@ -75,15 +76,16 @@ The app's **Shell Environment** page also exposes package mirrors and `/root` ba
 
 ## First-boot provisioning
 
-A new computer starts from the Alpine minirootfs. Five optional settings in **Settings → Computers** apply once on the first command after a fresh disk:
+A new computer starts from the Alpine minirootfs. Six optional settings in **Settings → Computers** apply once on the first command after a fresh disk:
 
 - **Alpine Mirror** — repository base for `/etc/apk/repositories` (for example `https://dl-cdn.alpinelinux.org/alpine/v3.25`). Empty derives it from Alpine System.
 - **Extra Packages** — space- or comma-separated Alpine packages installed with `apk add --no-cache`.
 - **Hostname** — written to `/etc/hostname` and applied with `hostname`.
 - **Timezone** — a zoneinfo name such as `America/New_York`; installs `tzdata` and links `/etc/localtime`.
-- **First-Boot Setup** — one shell command line run as root after the packages are installed (supports `&&`, `;`, pipes).
+- **Startup Command** — one shell command line written to `/etc/local.d/noctis.start` (with `local` enabled in OpenRC), run as root on every cold boot.
+- **First-Boot Setup** — shell commands run as root after the packages are installed; separate multiple commands with newlines or semicolons (up to 20 lines).
 
-Provisioning runs before the first requested command, with the phone's network active. If it fails, the setting is retried on the next command up to three times. Changes to these settings do not run on a disk that was already installed; wipe with `mt-reset confirm` to apply them to a fresh system.
+Provisioning runs before the first requested command, with the phone's network active. If it fails, the setting is retried on the next command up to three times. On an existing disk, run `mt-provision` to apply the current settings (including the mirror and startup command) without wiping anything; `mt-provision --status` shows what is configured and whether a first-boot run is pending.
 
 ## Install
 

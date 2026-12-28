@@ -105,6 +105,28 @@ const existing = world({ fresh: false, extra: { packages: 'python3', hostname: '
 r = await existing.run('uname -m');
 check('existing disk is not provisioned', existing.runs.length === 1 && !existing.runs[0].isProvision && !existing.store.has('provision'), existing.runs);
 
+const multi = C.provisionScript(spec({ mirror: 'https://mirror.example/alpine/v3.25', setup: "echo one\necho 'two; three'", bootScript: 'echo booted > /tmp/booted' }));
+check('script re-applies the mirror', multi.includes("printf \"%s\\n\" 'https://mirror.example/alpine/v3.25/main' 'https://mirror.example/alpine/v3.25/community' > /etc/apk/repositories"), multi);
+check('script runs each setup line separately', multi.includes("sh -ec 'echo one'") && multi.includes("sh -ec 'echo '\\''two; three'\\''"), multi);
+check('script installs a persistent startup command', multi.includes("printf '#!/bin/sh\\nset -e\\n%s\\n' 'echo booted > /tmp/booted' > /etc/local.d/noctis.start") && multi.includes('chmod 755 /etc/local.d/noctis.start') && multi.includes('rc-update add local default'), multi);
+check('multiline Startup Command is rejected', !!spec({ bootScript: 'one\ntwo' }).error);
+
+const repro = world({ fresh: false, extra: { packages: 'python3', hostname: 'noctis', bootScript: 'echo up' } });
+let out = [];
+for await (const m of await repro.run('mt-provision --status')) out.push(m);
+check('mt-provision --status reports configured settings', out.at(-1).exit === 0 && JSON.parse(out[0].stdout).hostname === 'noctis' && JSON.parse(out[0].stdout).bootScript === true, out);
+out = [];
+for await (const m of await repro.run('mt-provision')) out.push(m);
+check('mt-provision applies the script on an existing disk', out.at(-1).exit === 0 && repro.runs.length === 1 && repro.runs[0].command.includes('apk add --no-cache') && repro.runs[0].command.includes('/etc/local.d/noctis.start') && out.some(m => m.stderr && m.stderr.includes('[minis: provisioning done]')), out);
+out = [];
+for await (const m of await repro.run('uname -m')) out.push(m);
+check('mt-provision clears the automatic pending flag', repro.runs.length === 2 && !repro.store.has('provision'), repro.runs.length);
+
+const none = world({ fresh: false });
+out = [];
+for await (const m of await none.run('mt-provision')) out.push(m);
+check('mt-provision without settings explains why', out.at(-1).exit === 1 && out[0].stderr.includes('no provisioning settings'), out);
+
 const invalid = world({ extra: { packages: 'git; bad' } });
 let error = '';
 try { await invalid.run('uname -m'); } catch (e) { error = e.message; }

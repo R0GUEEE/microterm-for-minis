@@ -56,7 +56,7 @@ if (/cpu-worker/.test(self.location)) {
 class MicroTermForMinis extends ComputerProvider {
   static id = 'local.minis.microterm-noctis';
   static name = 'MicroTerm NOCTIS';
-  static version = '1.7.0';
+  static version = '1.8.0';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;
@@ -68,8 +68,8 @@ class MicroTermForMinis extends ComputerProvider {
     notes: 'It is an emulated computer with 0.5 to 1 GB of memory (see `free -m`): slower than a real one, so prefer `apk add` over compiling. It starts as a small Alpine with bash and curl; add python3, git and the like with `apk add`. '
       + 'Installed packages and files stay. TCP, UDP and ping (also traceroute) go out through the phone and only while a command is running; there is no QUIC (HTTP/3), no multicast, and nothing can connect to it from outside. '
       + 'It is paused some minutes after the last command, with everything that runs in the background. '
-      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-diag`, `mt-disk`, `mt-trim`, `mt-backup`, `mt-restore`, `mt-checkpoint`, `mt-suspend`, `mt-reboot`, `mt-snapinfo`, `mt-events`, `mt-reset confirm`, `mt-packages`, `mt-mirror`, `mt-tail`, `mt-info`, `mt-ps`, `mt-services`, `mt-quota`, `mt-net`, `mt-rng`, `mt-clock`. '
-      + 'On a fresh disk, the Extra Packages, Alpine Mirror, Hostname, Timezone and First-Boot Setup settings are applied once on the first command.'
+      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-diag`, `mt-disk`, `mt-trim`, `mt-backup`, `mt-restore`, `mt-checkpoint`, `mt-suspend`, `mt-reboot`, `mt-snapinfo`, `mt-events`, `mt-reset confirm`, `mt-provision`, `mt-packages`, `mt-mirror`, `mt-tail`, `mt-info`, `mt-ps`, `mt-services`, `mt-quota`, `mt-net`, `mt-rng`, `mt-clock`. '
+      + 'On a fresh disk, the Extra Packages, Alpine Mirror, Hostname, Timezone, First-Boot Setup and Startup Command settings are applied once on the first command; `mt-provision` re-applies them on an existing disk.'
   };
   static fields = [
     { key: 'system', type: 'text', label: 'Alpine System', required: true, default: ALPINE, help: 'A root file system for arm64 (.tar.gz) from Alpine or a mirror. Used once, for a new computer; its packages come from the same place.' },
@@ -82,7 +82,8 @@ class MicroTermForMinis extends ComputerProvider {
     { key: 'packages', type: 'text', label: 'Extra Packages', placeholder: 'python3 git nodejs', help: 'Alpine packages installed once on the first command after a fresh disk (space or comma separated).' },
     { key: 'hostname', type: 'text', label: 'Hostname', placeholder: 'Automatic', help: 'Hostname set once on a fresh disk.' },
     { key: 'timezone', type: 'text', label: 'Timezone', placeholder: 'Automatic', help: 'Timezone such as America/New_York, set once on a fresh disk (installs tzdata).' },
-    { key: 'setup', type: 'text', label: 'First-Boot Setup', placeholder: 'One shell command line', help: 'One shell command line run as root once on a fresh disk after the packages are installed.' }
+    { key: 'setup', type: 'text', label: 'First-Boot Setup', placeholder: 'One shell command per line', help: 'Shell commands run as root once on a fresh disk after the packages are installed. Separate commands with newlines or semicolons.' },
+    { key: 'bootScript', type: 'text', label: 'Startup Command', placeholder: 'One shell command line', help: 'One shell command line run as root on every cold boot via /etc/local.d/noctis.start (applied by provisioning).' }
   ];
   static capabilities = {
     phoneFiles: true, phoneCommands: true, phoneNetwork: 'proxy', stop: true, persistentDisk: true,
@@ -347,6 +348,7 @@ class MicroTermForMinis extends ComputerProvider {
       'mt-events [lines] [--json] recent machine events',
       'mt-reset confirm         wipe the disk and snapshots, start fresh next time',
       'mt-packages [pkg...]     list installed packages, or install Alpine packages',
+      'mt-provision [--status]  re-apply provisioning settings on this disk',
       'mt-mirror [URL|--reset]  show or set /etc/apk/repositories (--update refreshes)',
       'mt-tail [lines]          follow the guest kernel log (default 20)',
       'mt-info [--json]         OS, kernel, uptime, hostname and package count',
@@ -367,6 +369,7 @@ class MicroTermForMinis extends ComputerProvider {
       const report = {
         provider: { id: this.constructor.id, name: this.constructor.name, version: this.constructor.version },
         jitStep: this.jit(ctx.config).step,
+        provision: { pending: !!host.store.get('provision'), configured: !!this.provisionSpec(ctx.config) },
         ...status
       };
       return result(command.endsWith('--text') ? this.mtText(report) : JSON.stringify(report));
@@ -442,6 +445,25 @@ class MicroTermForMinis extends ComputerProvider {
         status,
         log
       }));
+    }
+    if (command === 'mt-provision' || command === 'mt-provision --status') {
+      const spec = this.provisionSpec(ctx.config);
+      if (command === 'mt-provision --status') {
+        return result(JSON.stringify({
+          configured: !!spec,
+          error: spec && spec.error || null,
+          pending: !!host.store.get('provision'),
+          mirror: spec && spec.mirror || null,
+          packages: spec && spec.packages || [],
+          hostname: spec && spec.hostname || null,
+          timezone: spec && spec.timezone || null,
+          setupLines: spec && spec.setup ? spec.setup.split('\n').filter(Boolean).length : 0,
+          bootScript: !!(spec && spec.bootScript)
+        }));
+      }
+      if (!spec) return result('no provisioning settings are configured', true);
+      if (spec.error) return result(spec.error, true);
+      return { guest: this.provisionScript(spec), provision: true };
     }
     if (command === 'mt-packages' || /^mt-packages\s+/.test(command)) {
       const args = command.slice('mt-packages'.length).trim();
@@ -595,15 +617,21 @@ class MicroTermForMinis extends ComputerProvider {
     const timezone = String(config.timezone || '').trim();
     if (timezone && (!/^[A-Za-z0-9_+/-]{1,64}$/.test(timezone) || timezone.includes('..')))
       return { error: 'Timezone has invalid characters' };
-    const setup = String(config.setup || '').trim();
-    if (setup.length > 4096) return { error: 'First-Boot Setup is too long' };
-    if (!packages.length && !mirror && !hostname && !timezone && !setup) return null;
-    return { packages, mirror, hostname, timezone, setup, tries: 0 };
+    const setup = String(config.setup || '').replace(/\r/g, '').trim();
+    if (setup.length > 4096 || setup.split('\n').length > 20) return { error: 'First-Boot Setup is too long' };
+    const bootScript = String(config.bootScript || '').replace(/\r/g, '').trim();
+    if (bootScript.length > 2048 || bootScript.includes('\n')) return { error: 'Startup Command must be one line' };
+    if (!packages.length && !mirror && !hostname && !timezone && !setup && !bootScript) return null;
+    return { packages, mirror, hostname, timezone, setup, bootScript, tries: 0 };
   }
 
   provisionScript(spec) {
     const sh = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
     const lines = ['set -e', 'echo "[minis: first-boot setup] starting"'];
+    if (spec.mirror) {
+      const base = spec.mirror.replace(/\/+$/, '');
+      lines.push('printf "%s\\n" ' + [base + '/main', base + '/community'].map(sh).join(' ') + ' > /etc/apk/repositories');
+    }
     if (spec.hostname) lines.push(`echo ${sh(spec.hostname)} > /etc/hostname`, `hostname ${sh(spec.hostname)}`);
     if (spec.timezone) lines.push(
       'apk add --no-cache tzdata',
@@ -612,7 +640,14 @@ class MicroTermForMinis extends ComputerProvider {
       `echo ${sh(spec.timezone)} > /etc/timezone`
     );
     if (spec.packages && spec.packages.length) lines.push('apk add --no-cache ' + spec.packages.map(sh).join(' '));
-    if (spec.setup) lines.push('cd / && sh -ec ' + sh(spec.setup));
+    if (spec.bootScript) lines.push(
+      `printf '#!/bin/sh\\nset -e\\n%s\\n' ${sh(spec.bootScript)} > /etc/local.d/noctis.start`,
+      'chmod 755 /etc/local.d/noctis.start',
+      'if [ -x /etc/init.d/local ]; then rc-update add local default || true; fi'
+    );
+    if (spec.setup) for (const line of spec.setup.split('\n').map(s => s.trim()).filter(Boolean)) {
+      lines.push('cd / && sh -ec ' + sh(line));
+    }
     lines.push('echo ok > /etc/.minis-provisioned', 'echo "[minis: first-boot setup] done"');
     return lines.join('\n');
   }
@@ -672,6 +707,10 @@ class MicroTermForMinis extends ComputerProvider {
       const reclaimed = Math.max(0, before.allocatedBytes - after.allocatedBytes);
       await page.evaluate('mtNoteTrim(arg)', reclaimed, KEPT).catch(() => {});
       yield { stderr: `[minis: OPFS reclaimed ${reclaimed} bytes (extents ${before.extentCount} -> ${after.extentCount})]\n` };
+    }
+    if (done && done.provision) {
+      if (code === 0) host.store.delete('provision');
+      yield { stderr: code === 0 ? '[minis: provisioning done]\n' : '[minis: provisioning failed]\n' };
     }
     yield { exit: code };
   }
