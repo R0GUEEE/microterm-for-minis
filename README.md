@@ -2,7 +2,7 @@
 
 Fork of [MicroTerm Enhanced](https://github.com/nicholas-1vbw/microterm-for-minis), itself a fork of [MicroTerm for Minis](https://github.com/xwl2256-commits/microterm-for-minis). The provider version follows upstream. Fork revisions are Git commits, not upstream releases. This branch has one installer, one manifest and one emulator. The asset source is the root of `enhanced`; the upstream loader resolves `files.json` and `files/` there.
 
-This fork installs as a separate computer provider (`local.minis.microterm-noctis`), so it does not replace or interfere with an existing MicroTerm Enhanced computer. Its emulator files come from `R0GUEEE/microterm-for-minis`, while the prebuilt kernel, Alpine boot image and TinyARM assets remain the pinned upstream ones.
+This fork installs as a separate computer provider (`local.minis.microterm-noctis`), so it does not replace or interfere with an existing MicroTerm Enhanced computer. Its emulator files and boot image come from `R0GUEEE/microterm-for-minis`; the kernel and TinyARM Wasm remain the pinned upstream ones.
 
 **Existing Enhanced users:** back up your files and import the URL below into the existing provider. Do not delete your computer. The disk ID is preserved. The first start needs a connection to populate the external Worker cache. The two old default URLs migrate at runtime; custom mirrors must serve this fork's files. For an update with the same version number, re-import the installer if its file changed, then run the computer test to refresh `files.json` and its assets. If the installer is unchanged, the computer test alone is enough. A different Wasm build cold boots rather than resuming an incompatible snapshot.
 
@@ -38,13 +38,24 @@ These run as chat commands on the computer and are handled by the provider befor
 - `mt-packages [pkg...]` — list installed packages, or install validated Alpine packages with `apk add --no-cache`.
 - `mt-mirror [URL|--reset] [--update]` — show or replace `/etc/apk/repositories` on an existing disk; `--reset` derives it from the settings, `--update` refreshes the apk index.
 - `mt-tail [lines]` — follow the guest kernel log (`/dev/kmsg`), default 20 lines; stop the command to end it.
-- `mt-info` — OS, kernel, architecture, hostname, uptime, installed package count and data disk usage.
+- `mt-info [--json]` — OS, kernel, architecture, hostname, uptime, installed package count and data disk usage; `--json` returns the native agent report.
+- `mt-ps [limit] [--json]` — processes sorted by RSS from the guest agent (default 25, max 100).
 - `mt-services [status|start NAME|stop NAME|restart NAME]` — list OpenRC services, show runlevels, or control one service.
 - `mt-quota [path]` — largest directories under a path (default `/run/data`).
 - `mt-net [host]` — addresses, routes, resolver and nftables rules, plus an optional HTTPS `curl -I` probe.
 - `mt-rng` and `mt-clock` — upstream Enhanced entropy counters and clock/VMGenID reseed events.
 
 Unknown `mt-*` names pass through to the guest as normal shell commands.
+
+## Guest agent and native reports
+
+The boot image's Go agent now speaks protocol version 4 and answers two structured requests without starting a shell: `info` (OS release, kernel, hostname, uptime, memory, disk, DNS, process and run counts) and `ps` (processes sorted by RSS, from `/proc`). The page wraps them in `mtAgentInfo()` and `mtAgentPs(limit)`.
+
+- `mt-info --json` prints the native info report; plain `mt-info` stays a shell summary compatible with older boot images.
+- `mt-ps [limit] [--json]` prints the process table (default 25, max 100) or JSON.
+- `mt-diag` includes the native `agentInfo` report when available.
+
+Because the boot ISO is only downloaded for a fresh disk, an existing computer keeps its earlier agent until `mt-reset confirm` (which deletes installed state so the next start downloads the new boot image). The new ISO was rebuilt with `xorriso` from the extracted original tree plus the freshly compiled `linux/arm64` agent, and its five gzip chunks and `files.json` checksums were regenerated.
 
 ## Emulator tuning
 

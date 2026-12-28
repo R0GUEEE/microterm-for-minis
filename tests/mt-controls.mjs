@@ -7,7 +7,7 @@ import { check, finish, load } from './common.mjs';
 const { source, page } = load();
 
 // ---- provider side
-function world() {
+function world({ agentVersion = 9 } = {}) {
   const store = new Map([['installed', 'https://alpinelinux.org/rootfs.tar.gz']]);
   const calls = [], runs = [];
   let closed = 0;
@@ -18,7 +18,7 @@ function world() {
     evaluate: async (code, arg) => {
       calls.push([code, arg]);
       if (code === 'resumes') return false;
-      if (code === 'start(arg)') return { version: 9 };
+      if (code === 'start(arg)') return { version: agentVersion };
       if (code === 'JSON.stringify(mtClock)') return JSON.stringify({ build: 'abc', cores: 4 });
       if (code === 'JSON.stringify(rngReport())') return JSON.stringify({ counters: [{ cpu: 0, calls: 7, bytes: 224 }] });
       if (code === 'JSON.stringify(mtStatus())') return JSON.stringify({
@@ -30,6 +30,12 @@ function world() {
       if (code === 'JSON.stringify(mtLog(arg))') return JSON.stringify(arg > 3 ? ['a', 'b', 'c'] : []);
       if (code === 'mtCheckpoint().then(JSON.stringify)') return JSON.stringify({ ok: true, synced: true, ms: 42, bytes: 4096 });
       if (code === 'mtReset().then(JSON.stringify)') return JSON.stringify({ ok: true });
+      if (code === 'mtNoteTrim(arg)') return;
+      if (code === 'mtAgentInfo().then(JSON.stringify)') return JSON.stringify({ version: 4, hostname: 'noctis', kernel: '7.4.0', osRelease: { PRETTY_NAME: 'Alpine Linux 3.25.1' } });
+      if (code === 'mtAgentPs(arg).then(JSON.stringify)') return JSON.stringify([
+        { pid: 1, ppid: 0, rss: 4096, stat: 'S', comm: 'init', cmd: '/sbin/init' },
+        { pid: 42, ppid: 1, rss: 2048, stat: 'R', comm: 'minis-agent', cmd: '/usr/local/bin/minis-agent' },
+      ]);
       if (code === 'run(arg)') { runs.push(arg.request); return; }
       throw new Error('unexpected evaluate: ' + code);
     },
@@ -85,11 +91,11 @@ const before = w.calls.length;
 r = await joined('mt-status');
 const status = JSON.parse(r.text);
 check('mt-status exits 0 and connects', r.exit === 0 && w.calls.length > before);
-check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.5.0' && status.jitStep === 0, status.provider);
+check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.6.0' && status.jitStep === 0, status.provider);
 check('mt-status includes clock, rng, boot, jobs', status.clock.build === 'abc' && status.rng.counters[0].calls === 7 && status.boot.diskMB === 512 && status.jobs === 0, status);
 
 r = await joined('mt-status --text');
-check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.5.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
+check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.6.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
 
 r = await joined('mt-log 7');
 check('mt-log forwards the line limit', r.exit === 0 && r.text === 'a\nb\nc\n' && w.calls.at(-1)[1] === 7, r.text);
@@ -136,6 +142,21 @@ check('mt-tail clamps the line count', r.exit === 0 && w.runs.at(-1).command ===
 
 r = await joined('mt-info');
 check('mt-info reports OS, kernel and uptime', r.exit === 0 && w.runs.at(-1).command.includes('. /etc/os-release') && w.runs.at(-1).command.includes('/proc/uptime'), w.runs.at(-1));
+r = await joined('mt-info --json');
+check('mt-info --json uses the native agent report', r.exit === 0 && JSON.parse(r.text).hostname === 'noctis' && w.calls.at(-1)[0] === 'mtAgentInfo().then(JSON.stringify)', r.text);
+r = await joined('mt-ps 10');
+check('mt-ps formats native process table', r.exit === 0 && r.text.includes('PID  PPID') && r.text.includes('minis-agent') && w.calls.at(-1)[1] === 10, r.text);
+r = await joined('mt-ps --json');
+check('mt-ps --json returns JSON', r.exit === 0 && JSON.parse(r.text)[0].pid === 1, r.text);
+r = await joined('mt-ps bad');
+check('mt-ps rejects bad arguments', r.exit === 1 && r.text.includes('usage: mt-ps'), r.text);
+r = await joined('mt-diag');
+check('mt-diag includes the native agent report', JSON.parse(r.text).agentInfo.hostname === 'noctis');
+
+const oldAgent = world({ agentVersion: 3 });
+const oldOut = [];
+for await (const m of oldAgent.run('mt-ps')) oldOut.push(m);
+check('mt-ps reports the required agent version on older boot images', oldOut.at(-1).exit === 1 && oldOut[0].stderr.includes('agent version 4'), oldOut);
 
 r = await joined('mt-services');
 check('mt-services lists services', r.exit === 0 && w.runs.at(-1).command === 'rc-service -l 2>/dev/null | head -n 80', w.runs.at(-1));

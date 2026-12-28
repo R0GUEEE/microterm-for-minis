@@ -28,47 +28,56 @@
    "wireSha256": "70401334bafb59acdcaa30fff1880ac730d4172d83de2bb93434138d1a9766cc"
   },
   "rootfs": {
-   "totalBytes": 13320192,
-   "compressedTotalBytes": 13320192,
+   "totalBytes": 13959168,
+   "compressedTotalBytes": 5882875,
    "chunkSizeBytes": 3330048,
    "targetWireChunkBytes": 25165824,
-   "sha256": "3b7ac318a855e24b36cfc83df4569e1778449a95f9ac67c1a1efbe5c5c2bfa8b",
+   "sha256": "52100dc9f3f1d6af1a2254dcc5d8802b64899bdf7af2718a8ad1c040a2e1f4ab",
    "chunks": [
     {
      "index": 0,
      "offset": 0,
      "file": "rootfs-000.bin.gz",
      "uncompressedBytes": 3330048,
-     "compressedBytes": 1637403,
-     "sha256": "168db219fe0fe54a100333478b3007b3940eaa71a1a9c0dcfb4a84a428c2e70d",
-     "wireSha256": "168db219fe0fe54a100333478b3007b3940eaa71a1a9c0dcfb4a84a428c2e70d"
+     "compressedBytes": 1607314,
+     "sha256": "0348925397c7efa9caa0e16b640b1b54423679927d42e217176bb78ad675f55a",
+     "wireSha256": "f9265af9f84a6c51a243022c1a7ed04a51f2fe48bbf82f745ce28a9e523d9a3b"
     },
     {
      "index": 1,
      "offset": 3330048,
      "file": "rootfs-001.bin.gz",
      "uncompressedBytes": 3330048,
-     "compressedBytes": 1459395,
-     "sha256": "6e7c560429f73c74a6f3462cfc04ac2f5a39ac65d29dec3bfc544bf574ca636b",
-     "wireSha256": "6e7c560429f73c74a6f3462cfc04ac2f5a39ac65d29dec3bfc544bf574ca636b"
+     "compressedBytes": 1407054,
+     "sha256": "91263ff4ce88244c43bbb2af46dfcd69bea53ac704897bf8a05b4556aed3607a",
+     "wireSha256": "b2a93fba76abc65546424e8b0daed05b0e8cf349fd5d6a736f6845e435651de8"
     },
     {
      "index": 2,
      "offset": 6660096,
      "file": "rootfs-002.bin.gz",
      "uncompressedBytes": 3330048,
-     "compressedBytes": 1346440,
-     "sha256": "e067dfa4a21387811c0909f7abd5df0fd31a864460d5c01e576674243a3fe4e1",
-     "wireSha256": "e067dfa4a21387811c0909f7abd5df0fd31a864460d5c01e576674243a3fe4e1"
+     "compressedBytes": 1327423,
+     "sha256": "a8f6de862fb3d60714e32ebfbc0436ee858aea2debe287f8dcab516c99ab1033",
+     "wireSha256": "841d2f0e0c0c982e2ad8f0a0ac37d41378e470b0eb8049fb3958fc756479115a"
     },
     {
      "index": 3,
      "offset": 9990144,
      "file": "rootfs-003.bin.gz",
      "uncompressedBytes": 3330048,
-     "compressedBytes": 1210666,
-     "sha256": "e44237a6024fc91eb9074cfe20af63bd3e1dbdba29afc10fad418f3a73da869a",
-     "wireSha256": "e44237a6024fc91eb9074cfe20af63bd3e1dbdba29afc10fad418f3a73da869a"
+     "compressedBytes": 1454237,
+     "sha256": "0aa246314e434a6d842d1e7ba9bb498d5d039c5000b6bbaacad4994febcec744",
+     "wireSha256": "86c15d1928377c4a2e00db200ab8576e052bf296f7e040db0b6e4a5cc23849be"
+    },
+    {
+     "index": 4,
+     "offset": 13320192,
+     "file": "rootfs-004.bin.gz",
+     "uncompressedBytes": 638976,
+     "compressedBytes": 86847,
+     "sha256": "c815f620fb682fbcbbc15b8d5cc8cac8b6bef945ef5ab38b0e06ae6d82120a1f",
+     "wireSha256": "370fccb9103dd61b1312f93bb336c2a49450b898e4dee3a5e5349850089c2fe6"
     }
    ]
   }
@@ -115,20 +124,20 @@
    "bytes": 20504
   },
   "rootfs-000.bin.gz": {
-   "sha256": "19e859a826206e2e6557af031fe8a2e0c5f9d1500f838516e78e3339403656c5",
-   "bytes": 1637403
+   "sha256": "f9265af9f84a6c51a243022c1a7ed04a51f2fe48bbf82f745ce28a9e523d9a3b",
+   "bytes": 1607314
   },
   "rootfs-001.bin.gz": {
-   "sha256": "f3d847a986b477415885f61ce72e35e3e5a01ffdbda71fc31a2519d869131675",
-   "bytes": 1459395
+   "sha256": "b2a93fba76abc65546424e8b0daed05b0e8cf349fd5d6a736f6845e435651de8",
+   "bytes": 1407054
   },
   "rootfs-002.bin.gz": {
-   "sha256": "4acbd589e73984e4319502adcbc2384083da59a54417b8961174c470f856d182",
-   "bytes": 1346440
+   "sha256": "841d2f0e0c0c982e2ad8f0a0ac37d41378e470b0eb8049fb3958fc756479115a",
+   "bytes": 1327423
   },
   "rootfs-003.bin.gz": {
-   "sha256": "7deece5375c30855f0fd65b1a95eec66003e0ebcdab6e46c82d813c2ed9b8688",
-   "bytes": 1210666
+   "sha256": "86c15d1928377c4a2e00db200ab8576e052bf296f7e040db0b6e4a5cc23849be",
+   "bytes": 1454237
   },
   "tinyarm-jit.js": {
    "sha256": "6b6a7cb900b7e372c799aa78f048ec90af3d552141fd076688720a196c59e0d9",
@@ -137,6 +146,10 @@
   "tinyarm.wasm": {
    "sha256": "34c3d5c5427c47fc588d3330de9cb8f661509329890b0d94961dafe5f4eee508",
    "bytes": 2944748
+  },
+  "rootfs-004.bin.gz": {
+   "sha256": "370fccb9103dd61b1312f93bb336c2a49450b898e4dee3a5e5349850089c2fe6",
+   "bytes": 86847
   }
  }
 }

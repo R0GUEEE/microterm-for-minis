@@ -488,6 +488,21 @@ async function boot({ manifest, build, jitStep, cores, memoryMB, diskMB, reposit
 let booting = null;
 const start = arg => booting = booting || boot(arg);
 
+// ---- native agent reports (protocol version 4; older agents refuse the request)
+function agentCall(kind, arg = {}) {
+  return new Promise((ok, fail) => {
+    const num = nextId; nextId += 2;
+    let text = '';
+    const s = stream(num, (type, p) => {
+      if (type === DATA) { text += dec.decode(p); ack(s.id, p.length); }
+      else if (type === CLOSE) { try { ok(text ? JSON.parse(text) : {}); } catch (e) { fail(new Error(dec.decode(p) || e.message)); } }
+    });
+    frame(OPEN, num, enc.encode(JSON.stringify({ k: kind, time: Date.now(), ...arg })));
+  });
+}
+const mtAgentInfo = () => agentCall('info');
+const mtAgentPs = limit => agentCall('ps', { limit });
+
 // ---- control plane for the provider's mt-* commands
 function mtStatus() {
   return {

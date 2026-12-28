@@ -88,6 +88,14 @@ func main() {
 			go runCommand(s, o.execRequest)
 		case "system":
 			go installSystem(m, s, o.systemRequest)
+		case "info":
+			go sendJSON(s, agentInfo())
+		case "ps":
+			var o struct {
+				Limit int `json:"limit"`
+			}
+			_ = json.Unmarshal(what, &o)
+			go sendJSON(s, agentPs(o.Limit))
 		case "sync":
 			go func() {
 				syscall.Sync()
@@ -105,7 +113,7 @@ func main() {
 		_ = json.Unmarshal(p, &o)
 		setClock(o.Time)
 		_, err := os.Stat("/etc/.microterm-safe-mode")
-		return map[string]any{"version": 3, "safeMode": err == nil, "system": haveSystem()}
+		return map[string]any{"version": 4, "safeMode": err == nil, "system": haveSystem()}
 	}
 	setUpNetwork(m)
 	for {

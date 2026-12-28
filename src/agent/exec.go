@@ -66,6 +66,12 @@ func (r *runTable) remove(id int) {
 	delete(r.tokens, id)
 }
 
+func (r *runTable) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.tokens)
+}
+
 // networkToken is the newest running command's that may use the network.
 func (r *runTable) networkToken() string {
 	r.mu.Lock()
