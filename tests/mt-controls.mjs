@@ -85,11 +85,11 @@ const before = w.calls.length;
 r = await joined('mt-status');
 const status = JSON.parse(r.text);
 check('mt-status exits 0 and connects', r.exit === 0 && w.calls.length > before);
-check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.3.0' && status.jitStep === 0, status.provider);
+check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.4.0' && status.jitStep === 0, status.provider);
 check('mt-status includes clock, rng, boot, jobs', status.clock.build === 'abc' && status.rng.counters[0].calls === 7 && status.boot.diskMB === 512 && status.jobs === 0, status);
 
 r = await joined('mt-status --text');
-check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.3.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
+check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.4.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
 
 r = await joined('mt-log 7');
 check('mt-log forwards the line limit', r.exit === 0 && r.text === 'a\nb\nc\n' && w.calls.at(-1)[1] === 7, r.text);

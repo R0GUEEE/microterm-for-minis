@@ -549,6 +549,28 @@ async function initDisk(msg) {
   });
 }
 
+async function collectDiskStatus() {
+  let allocatedBytes = 0;
+  for (const idx of existingExtents) {
+    const cached = openHandles.get(idx);
+    if (cached) {
+      allocatedBytes += cached.handle.getSize();
+    } else {
+      const fh = await diskDir.getFileHandle(`e${idx}`);
+      allocatedBytes += (await fh.getFile()).size;
+    }
+  }
+  return {
+    type: 'status',
+    sizeBytes: diskSizeBytes,
+    extentBytes: EXTENT_BYTES,
+    extentCount: existingExtents.size,
+    allocatedBytes,
+    writeGen: diskWriteGen,
+    seeded: diskSeeded,
+  };
+}
+
 async function wipeDisk() {
   if (flushTimer !== null) {
     clearTimeout(flushTimer);
@@ -595,6 +617,19 @@ self.onmessage = event => {
           error: err instanceof Error ? err.message : String(err),
         });
       });
+    return;
+  }
+  if (msg.type === 'status') {
+    opChain = opChain.then(async () => {
+      try {
+        postMessage(await collectDiskStatus());
+      } catch (err) {
+        postMessage({
+          type: 'status-error',
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    });
     return;
   }
   if (msg.type === 'op') {

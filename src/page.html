@@ -10,7 +10,7 @@ function join(list) { const r = new Uint8Array(list.reduce((n, u) => n + u.lengt
 // ---- the emulator's console pipe: lines "\x1eMTMUX1|kind|channel|payload"
 const RING = 1 << 20, PORT = 64;
 let vm = null, disk = null, ring, ringCtl, consoleTail = '', saved = null, stopped = null;
-let bootNotes = [], mtBoot = null, lastCheckpoint = null;
+let bootNotes = [], mtBoot = null, lastCheckpoint = null, lastTrim = null;
 const events = { up: null, mode: null };
 const once = name => new Promise(ok => { events[name] = ok; });
 
@@ -501,6 +501,21 @@ function mtStatus() {
     checkpoint: lastCheckpoint,
     figures: figures && performance.now() - asked < 10000 ? figures : null
   };
+}
+function mtNoteTrim(bytes) { lastTrim = { bytes: Math.max(0, Math.round(Number(bytes) || 0)), at: Date.now() }; }
+function mtDiskStatus() {
+  return new Promise((ok, fail) => {
+    const timer = setTimeout(() => { disk.removeEventListener('message', on); fail(new Error('disk status timed out')); }, 5000);
+    const on = e => {
+      if (!e.data || (e.data.type !== 'status' && e.data.type !== 'status-error')) return;
+      clearTimeout(timer);
+      disk.removeEventListener('message', on);
+      if (e.data.type === 'status') ok({ ...e.data, lastTrim });
+      else fail(new Error(e.data.error));
+    };
+    disk.addEventListener('message', on);
+    disk.postMessage({ type: 'status' });
+  });
 }
 function mtLog(limit) {
   const n = Math.max(1, Math.min(Math.trunc(Number(limit)) || 40, 400));

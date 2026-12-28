@@ -106,6 +106,7 @@ def emulator(work, dest):
             apply(tree, 'host-rng-enhanced.patch')
             apply(tree, 'vmgenid-web-enhanced.patch')
             apply(tree, 'opfs-discard-web.patch')
+            apply(tree, 'noctis-disk-tools-web.patch')
         else:
             apply(tree, 'tinyarm-enhanced.patch')
         for path in LOCK[name]['files']:

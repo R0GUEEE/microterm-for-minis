@@ -29,6 +29,10 @@ These run as chat commands on the computer and are handled by the provider befor
 - `mt-status` — JSON report with provider identity, cores, memory, disk size, JIT step, boot timing, entropy counters, active jobs, last checkpoint and guest resource figures when recent. `mt-status --text` prints a short summary.
 - `mt-log [lines]` — last boot and console messages (default 40, maximum 400).
 - `mt-diag` — full JSON diagnostic bundle (provider identity, settings, cached file list, machine status, last 200 log lines). Setup commands are redacted.
+- `mt-disk [--text]` — OPFS capacity, extent count, allocated bytes, write generation and guest disk usage. `mt-disk --text` prints a summary.
+- `mt-trim` — run `fstrim -v /proc/1/root/run/data` and report how many bytes OPFS actually reclaimed.
+- `mt-backup [name.tar.gz]` — save the persistent data disk (`/run/data`, excluding the phone's workspace folder) as a gzip tar archive in the chat's `workspace`. Needs Phone Files write access.
+- `mt-restore <name.tar.gz> confirm` — extract that archive back onto `/run/data`. Overwrites guest data; `confirm` is required.
 - `mt-checkpoint` — sync the guest and save the machine state now, instead of waiting for the idle suspend. Refuses while commands are running.
 - `mt-reset confirm` — wipe the ext4 disk and cached VM snapshot and close the page; the next command cold boots a fresh Alpine system. Requires `confirm` and deletes installed packages and files.
 - `mt-packages [pkg...]` — list installed packages, or install validated Alpine packages with `apk add --no-cache`.
@@ -37,6 +41,14 @@ These run as chat commands on the computer and are handled by the provider befor
 - `mt-rng` and `mt-clock` — upstream Enhanced entropy counters and clock/VMGenID reseed events.
 
 Unknown `mt-*` names pass through to the guest as normal shell commands.
+
+## Data disk
+
+**Data Disk (GB)** in the computer settings sets the persistent ext4 capacity, from 2 to 64 GiB (default 64). A disk can grow: the boot image runs `resize2fs` on `/dev/vdb` at the next start, and the OPFS sparse worker keeps existing extents. It can never shrink. Use `mt-disk` to see capacity, extent count and allocated bytes; `mt-trim` runs `fstrim` and reports the bytes OPFS actually reclaimed.
+
+`mt-backup` and `mt-restore` move a gzip tar of `/run/data` to and from the chat's `workspace` folder (phone files must be writable, and the archive excludes `workspace` to avoid copying phone files into itself).
+
+The app's **Shell Environment** page also exposes package mirrors and `/root` backups (`static mirrors = true`).
 
 ## First-boot provisioning
 

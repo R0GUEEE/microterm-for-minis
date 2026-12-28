@@ -56,10 +56,11 @@ if (/cpu-worker/.test(self.location)) {
 class MicroTermForMinis extends ComputerProvider {
   static id = 'local.minis.microterm-noctis';
   static name = 'MicroTerm NOCTIS';
-  static version = '1.3.0';
+  static version = '1.4.0';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;
+  static mirrors = true;      // package mirrors in the app's Shell Environment page
   static prestart = true;   // the default: started when a chat on it opens
   static icon = 'emulator';
   static system = {
@@ -67,7 +68,7 @@ class MicroTermForMinis extends ComputerProvider {
     notes: 'It is an emulated computer with 0.5 to 1 GB of memory (see `free -m`): slower than a real one, so prefer `apk add` over compiling. It starts as a small Alpine with bash and curl; add python3, git and the like with `apk add`. '
       + 'Installed packages and files stay. TCP, UDP and ping (also traceroute) go out through the phone and only while a command is running; there is no QUIC (HTTP/3), no multicast, and nothing can connect to it from outside. '
       + 'It is paused some minutes after the last command, with everything that runs in the background. '
-      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-diag`, `mt-checkpoint`, `mt-reset confirm`, `mt-packages`, `mt-mirror`, `mt-tail`, `mt-rng`, `mt-clock`. '
+      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-diag`, `mt-disk`, `mt-trim`, `mt-backup`, `mt-restore`, `mt-checkpoint`, `mt-reset confirm`, `mt-packages`, `mt-mirror`, `mt-tail`, `mt-rng`, `mt-clock`. '
       + 'On a fresh disk, the Extra Packages, Alpine Mirror, Hostname, Timezone and First-Boot Setup settings are applied once on the first command.'
   };
   static fields = [
@@ -75,6 +76,7 @@ class MicroTermForMinis extends ComputerProvider {
     { key: 'source', type: 'text', label: 'Emulator Files', required: true, default: FORK_SOURCE, help: 'The address of the folder with files.json. Needed for the first start only.' },
     { key: 'cores', type: 'number', label: 'CPU Cores', default: 4 },
     { key: 'memory', type: 'number', label: 'Memory (GB)', placeholder: 'Automatic', help: 'From 0.5 to 1. Empty: 1, or 0.5 on an iPhone with 4 GB of memory. Before iOS 26 it is always 0.5. The emulator needs some more on top. With too much for this phone, iOS ends the computer when it fills its memory.' },
+    { key: 'diskGB', type: 'number', label: 'Data Disk (GB)', default: 64, help: 'Persistent ext4 data disk, 2 to 64 GiB. A disk can grow (ext4 is resized at boot), never shrink.' },
     { key: 'jit', type: 'toggle', label: 'JIT Compilation', default: true, help: 'Programs run several times as fast with it. Leave it on: if iOS ends this computer while it starts, it goes on with less of it by itself.' },
     { key: 'mirror', type: 'text', label: 'Alpine Mirror', placeholder: 'Automatic', help: 'Repository base for a new disk, e.g. https://dl-cdn.alpinelinux.org/alpine/v3.25. Empty: derived from Alpine System.' },
     { key: 'packages', type: 'text', label: 'Extra Packages', placeholder: 'python3 git nodejs', help: 'Alpine packages installed once on the first command after a fresh disk (space or comma separated).' },
@@ -176,6 +178,11 @@ class MicroTermForMinis extends ComputerProvider {
     if (jit.step < 2 && this.jit(config).step === jit.step) host.store.set('jit', { at: jit.at, step: jit.step + 1, since: Date.now() });
   }
 
+  diskMB(config) {
+    const gb = +config.diskGB || DISK_MB / 1024;
+    return Math.round(Math.min(Math.max(gb, 2), DISK_MB / 1024) * 1024);
+  }
+
   async machine(config, signal, fresh) {
     if (!host.phone) throw new Error('this version of the app is too old for this file');
     // Old inline installs did not cache Worker URLs. Re-fetch once, even when
@@ -234,7 +241,7 @@ class MicroTermForMinis extends ComputerProvider {
       try {
         if (!page.reused) this.page = null;
         if (!this.page) resumed = await page.evaluate('resumes', null, { signal });
-        how = await page.evaluate('start(arg)', { manifest: list.manifest, build: list.files['tinyarm.wasm']?.sha256.slice(0, 16), jitStep: jit.step, cores, memoryMB, diskMB: DISK_MB, repositories: system.repositories, noSystem: system.problem,
+        how = await page.evaluate('start(arg)', { manifest: list.manifest, build: list.files['tinyarm.wasm']?.sha256.slice(0, 16), jitStep: jit.step, cores, memoryMB, diskMB: this.diskMB(config), repositories: system.repositories, noSystem: system.problem,
           bring: bring.map(as).filter(name => files[name]), places: places.length, jit: jit.step < 2, os: os && 'iOS ' + os }, { timeout: 290000, signal });
         ready = Date.now();
       } catch (e) {
@@ -322,13 +329,17 @@ class MicroTermForMinis extends ComputerProvider {
 
   // Provider commands that report on or manage the machine without a guest shell.
   // Unknown `mt-*` names fall through to the guest as ordinary commands.
-  async control(command, ctx) {
+  async control(command, ctx, req) {
     const result = (text, error) => ({ text, error: !!error });
     if (command === 'mt-help') return result([
       'mt-help                 list these commands',
       'mt-status [--text]       machine, JIT, entropy, boot and snapshot status',
       'mt-log [lines]           recent boot and console messages (default 40)',
       'mt-diag                  full JSON diagnostic bundle',
+      'mt-disk [--text]         OPFS extents, capacity and guest disk usage',
+      'mt-trim                  run fstrim and report OPFS bytes reclaimed',
+      'mt-backup [name]         save the data disk as a tar.gz in the chat workspace',
+      'mt-restore <name> confirm restore the data disk archive from the chat workspace',
       'mt-checkpoint            save the machine state now (no commands running)',
       'mt-reset confirm         wipe the disk and snapshots, start fresh next time',
       'mt-packages [pkg...]     list installed packages, or install Alpine packages',
@@ -408,6 +419,33 @@ class MicroTermForMinis extends ComputerProvider {
       const write = 'printf "%s\\n" ' + [url + '/main', url + '/community'].map(shellQuote).join(' ') + ' > /etc/apk/repositories';
       return { guest: write + (m[2] ? ' && apk update' : '') + ' && cat /etc/apk/repositories' };
     }
+    if (command === 'mt-disk' || command === 'mt-disk --text') {
+      const page = await this.connect(ctx);
+      const disk = JSON.parse(await page.evaluate('mtDiskStatus().then(JSON.stringify)', null, { signal: ctx.signal }));
+      const status = JSON.parse(await page.evaluate('JSON.stringify(mtStatus())', null, { signal: ctx.signal }));
+      const report = { configuredDiskMB: this.diskMB(ctx.config), ...disk, figures: status.figures || null, uptimeMs: status.uptimeMs };
+      return result(command.endsWith('--text') ? this.diskText(report) : JSON.stringify(report));
+    }
+    if (command === 'mt-trim') {
+      const page = await this.connect(ctx);
+      const before = JSON.parse(await page.evaluate('mtDiskStatus().then(JSON.stringify)', null, { signal: ctx.signal }));
+      return { guest: 'fstrim -v /proc/1/root/run/data', trim: { before } };
+    }
+    if (command === 'mt-backup' || /^mt-backup\s+/.test(command)) {
+      const name = command.slice('mt-backup'.length).trim() || 'microterm-backup.tar.gz';
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.tar\.gz$/.test(name)) return result('usage: mt-backup [name.tar.gz]', true);
+      if (!this.phoneWritable(ctx, 'workspace')) return result('mt-backup: the chat workspace is not writable (check Phone Files permission)', true);
+      const dir = this.phoneDir(req);
+      return { guest: `test -d ${shellQuote(dir + '/workspace')} && tar -czf ${shellQuote(dir + '/workspace/' + name)} --exclude=./workspace -C /run/data . && ls -lh ${shellQuote(dir + '/workspace/' + name)}` };
+    }
+    if (command === 'mt-restore' || /^mt-restore\s+/.test(command)) {
+      const args = command.slice('mt-restore'.length).trim().split(/\s+/);
+      if (args.length !== 2 || args[1] !== 'confirm' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.tar\.gz$/.test(args[0]))
+        return result('usage: mt-restore <name.tar.gz> confirm — overwrites the data disk', true);
+      if (!this.phoneWritable(ctx, 'workspace')) return result('mt-restore: the chat workspace is not readable (check Phone Files permission)', true);
+      const dir = this.phoneDir(req);
+      return { guest: `test -f ${shellQuote(dir + '/workspace/' + args[0])} && tar -xzf ${shellQuote(dir + '/workspace/' + args[0])} --exclude=./workspace -C /run/data && echo restored` };
+    }
     const tail = /^mt-tail(?:\s+(\d+))?$/.exec(command);
     if (tail) return { guest: 'tail -n ' + Math.max(1, Math.min(Number(tail[1] || 20), 500)) + ' -f /dev/kmsg' };
     return null;
@@ -425,6 +463,30 @@ class MicroTermForMinis extends ComputerProvider {
       `reseed ${c.resumeReseed || (c.events && c.events.length ? c.events.length + ' events' : 'none')}`,
       `entropy ${calls} calls, ${bytes} bytes`,
       `checkpoint ${snap ? snap.snapshotBytes + ' bytes (' + snap.ms + ' ms)' : 'not saved by mt-checkpoint yet'}`
+    ].join('\n');
+  }
+
+  phoneDir(req) {
+    const chat = String(req && req.session || '').trim();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(chat)) throw new Error('no chat folder available for this command');
+    return '/run/minis/phone/' + chat;
+  }
+
+  phoneWritable(ctx, folder) {
+    const f = ctx.phone && ctx.phone.files;
+    if (!f || !f.allowed) return false;
+    const blocked = [...(f.readOnly || []), ...(f.webdavOnly || [])];
+    return !blocked.some(x => x === '' || x === '/' || x === '.' || x === folder || x.startsWith(folder + '/'));
+  }
+
+  diskText(r) {
+    const mb = n => (n / 1048576).toFixed(1) + ' MiB';
+    const f = r.figures || {};
+    return [
+      `${r.sizeBytes ? mb(r.sizeBytes) : r.configuredDiskMB + ' MiB'} capacity (${(r.configuredDiskMB / 1024).toFixed(1)} GiB configured), ${r.extentCount || 0} extents`,
+      `OPFS allocated ${mb(r.allocatedBytes || 0)}, extent size ${mb(r.extentBytes || 8388608)}, write generation ${r.writeGen ?? '?'}`,
+      f.diskTotal ? `guest disk ${mb(f.diskUsed)} used of ${mb(f.diskTotal)}` : 'guest disk usage unavailable while idle',
+      r.lastTrim ? `last mt-trim reclaimed ${r.lastTrim.bytes} bytes` : 'no mt-trim run yet'
     ].join('\n');
   }
 
@@ -479,7 +541,7 @@ class MicroTermForMinis extends ComputerProvider {
 
   async *exec(req, ctx) {
     const command = req.command.trim();
-    const done = /^mt-/.test(command) ? await this.control(command, ctx) : null;
+    const done = /^mt-/.test(command) ? await this.control(command, ctx, req) : null;
     if (done && !done.guest) {
       yield { [done.error ? 'stderr' : 'stdout']: done.text + '\n' };
       yield { exit: done.error ? 1 : 0 };
@@ -509,7 +571,19 @@ class MicroTermForMinis extends ComputerProvider {
         return;
       }
     }
-    for await (const m of this.runGuest(page, request, ctx)) yield m;
+    let code = 0;
+    for await (const m of this.runGuest(page, request, ctx)) {
+      if (m.exit !== undefined) code = m.exit;
+      else yield m;
+    }
+    if (done && done.trim) {
+      const after = JSON.parse(await page.evaluate('mtDiskStatus().then(JSON.stringify)', null, { signal: ctx.signal }));
+      const before = done.trim.before;
+      const reclaimed = Math.max(0, before.allocatedBytes - after.allocatedBytes);
+      await page.evaluate('mtNoteTrim(arg)', reclaimed, KEPT).catch(() => {});
+      yield { stderr: `[minis: OPFS reclaimed ${reclaimed} bytes (extents ${before.extentCount} -> ${after.extentCount})]\n` };
+    }
+    yield { exit: code };
   }
 
   // The computer's screen: bash on a terminal, until it is closed.
