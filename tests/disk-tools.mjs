@@ -40,7 +40,9 @@ function world({ filesAllowed = true, readOnly = [], webdavOnly = [], trimBefore
             allocatedBytes: runs.length && runs.at(-1).includes('fstrim') ? trimAfter : trimBefore,
             writeGen: 7, seeded: false, lastTrim: null
           });
-          if (code === 'JSON.stringify(mtStatus())') return JSON.stringify({ figures: { diskUsed: 1000, diskTotal: 4000 }, uptimeMs: 5000 });
+          if (code === 'JSON.stringify(mtStatus())') return JSON.stringify({ figures: { diskUsed: 1000, diskTotal: 4000 }, uptimeMs: 5000, clock: { cores: 4, memoryMB: 1024, jitStep: 0 }, boot: { diskMB: 512 }, checkpoint: null, events: [] });
+          if (code === 'JSON.stringify(mtLog(arg))') return JSON.stringify(['boot note 1', 'boot note 2']);
+          if (code === 'JSON.stringify(mtHistory(arg))') return JSON.stringify([{ at: Date.now(), event: 'boot', detail: 'cold' }]);
           if (code === 'mtNoteTrim(arg)') return;
           throw new Error('unexpected evaluate: ' + code);
         },
@@ -90,15 +92,21 @@ check('mt-trim runs fstrim on the data mount', w.runs.includes('fstrim -v /proc/
 check('mt-trim reports OPFS bytes reclaimed and lastTrim', out.some(m => m.stderr && m.stderr.includes('OPFS reclaimed 2000000 bytes (extents 3 -> 2)')) && w.calls.some(c => c[0] === 'mtNoteTrim(arg)' && c[1] === 2000000) && out.at(-1).exit === 0, out);
 
 out = await w.run('mt-backup');
-check('mt-backup writes an archive into the chat workspace', w.runs.at(-1).includes("tar -czf '/run/minis/phone/chat-1/workspace/microterm-backup.tar.gz' --exclude=./workspace -C /run/data .") && out.at(-1).exit === 0, w.runs.at(-1));
+check('mt-backup writes an archive and checksum into the chat workspace', w.runs.at(-1).includes("tar -czf '/run/minis/phone/chat-1/workspace'/'microterm-backup.tar.gz' --exclude=./workspace -C /run/data .") && w.runs.at(-1).includes("sha256sum 'microterm-backup.tar.gz' > 'microterm-backup.tar.gz'.sha256") && out.at(-1).exit === 0, w.runs.at(-1));
 out = await w.run('mt-backup my-snap.tar.gz');
-check('mt-backup honors a custom name', w.runs.at(-1).includes("'/run/minis/phone/chat-1/workspace/my-snap.tar.gz'"), w.runs.at(-1));
+check('mt-backup honors a custom name', w.runs.at(-1).includes("'/run/minis/phone/chat-1/workspace'/'my-snap.tar.gz'"), w.runs.at(-1));
 out = await w.run('mt-backup ../escape.tar.gz');
 check('mt-backup rejects bad names', out.at(-1).exit === 1 && out[0].stderr.includes('usage: mt-backup'), out);
 out = await w.run('mt-restore my-snap.tar.gz');
 check('mt-restore requires confirm', out.at(-1).exit === 1 && out[0].stderr.includes('usage: mt-restore'), out);
 out = await w.run('mt-restore my-snap.tar.gz confirm');
-check('mt-restore extracts the archive into /run/data', w.runs.at(-1).includes("tar -xzf '/run/minis/phone/chat-1/workspace/my-snap.tar.gz' --exclude=./workspace -C /run/data"), w.runs.at(-1));
+check('mt-restore verifies the checksum and extracts into /run/data', w.runs.at(-1).includes("sha256sum -c 'my-snap.tar.gz'.sha256") && w.runs.at(-1).includes("tar -xzf '/run/minis/phone/chat-1/workspace'/'my-snap.tar.gz' --exclude=./workspace -C /run/data"), w.runs.at(-1));
+out = await w.run('mt-restore my-snap.tar.gz confirm --no-check --attachments');
+check('mt-restore supports --no-check and --attachments', w.runs.at(-1).startsWith("tar -xzf '/run/minis/phone/chat-1/attachments'/'my-snap.tar.gz'") && !w.runs.at(-1).includes('sha256sum'), w.runs.at(-1));
+out = await w.run('mt-backups 10');
+check('mt-backups lists archives', w.runs.at(-1).includes("ls -lh '/run/minis/phone/chat-1/workspace'/*.tar.gz") && w.runs.at(-1).endsWith('tail -n 10 || true'), w.runs.at(-1));
+out = await w.run('mt-report');
+check('mt-report writes a Markdown report to the workspace', out.at(-1).exit === 0 && w.runs.at(-1).includes("> '/run/minis/phone/chat-1/workspace/microterm-report.md'") && w.runs.at(-1).includes('# MicroTerm NOCTIS report'), w.runs.at(-1).slice(0, 200));
 
 const ro = world({ readOnly: ['workspace'] });
 out = await ro.run('mt-backup');

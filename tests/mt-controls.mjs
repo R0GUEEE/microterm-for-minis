@@ -7,14 +7,14 @@ import { check, finish, load } from './common.mjs';
 const { source, page } = load();
 
 // ---- provider side
-function world({ agentVersion = 9 } = {}) {
+function world({ agentVersion = 9, failGuest = false } = {}) {
   const store = new Map([['installed', 'https://alpinelinux.org/rootfs.tar.gz']]);
   const calls = [], runs = [];
   let closed = 0;
   const pageStub = {
     alive: async () => true,
     close: async () => { closed++; },
-    messages: async function* () { yield { x: 0 }; },
+    messages: async function* () { yield { x: failGuest ? 1 : 0 }; },
     evaluate: async (code, arg) => {
       calls.push([code, arg]);
       if (code === 'resumes') return false;
@@ -63,11 +63,11 @@ function world({ agentVersion = 9 } = {}) {
     get closed() { return closed; },
     run(command) {
       const c = new C();
-      return c.exec({ command }, {
+      return c.exec({ command, session: ' chat-1 ' }, {
         config: cfg, signal: new AbortController().signal,
         phone: {
           env: () => ({}),
-          files: { allowed: false, token: '', readOnly: [], webdavOnly: [] },
+          files: { allowed: true, token: 'tok', readOnly: [], webdavOnly: [] },
           commands: { allowed: false, names: [] },
           network: { allowed: false },
         },
@@ -95,11 +95,11 @@ const before = w.calls.length;
 r = await joined('mt-status');
 const status = JSON.parse(r.text);
 check('mt-status exits 0 and connects', r.exit === 0 && w.calls.length > before);
-check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.8.0' && status.jitStep === 0, status.provider);
+check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.9.0' && status.jitStep === 0, status.provider);
 check('mt-status includes clock, rng, boot, jobs', status.clock.build === 'abc' && status.rng.counters[0].calls === 7 && status.boot.diskMB === 512 && status.jobs === 0, status);
 
 r = await joined('mt-status --text');
-check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.8.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
+check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.9.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
 
 r = await joined('mt-log 7');
 check('mt-log forwards the line limit', r.exit === 0 && r.text === 'a\nb\nc\n' && w.calls.at(-1)[1] === 7, r.text);
@@ -112,7 +112,15 @@ check('mt-checkpoint returns the saved state', r.exit === 0 && JSON.parse(r.text
 r = await joined('mt-reset');
 check('mt-reset requires confirm', r.exit === 1 && r.text.includes('usage: mt-reset confirm') && w.closed === 0, r.text);
 r = await joined('mt-reset confirm');
-check('mt-reset confirm wipes, closes and forgets installed', r.exit === 0 && JSON.parse(r.text).ok && w.closed === 1 && !w.store.has('installed') && w.calls.at(-1)[0] === 'mtReset().then(JSON.stringify)', r.text);
+check('mt-reset confirm backs up first, then wipes and forgets installed', r.exit === 0 && r.text.includes('backup microterm-backup-') && r.text.includes('saved; disk wiped') && w.closed === 1 && !w.store.has('installed') && w.runs.at(-1).command.includes('sha256sum') && w.calls.at(-1)[0] === 'mtReset().then(JSON.stringify)', r.text);
+const runsBeforeNoBackup = w.runs.length;
+r = await joined('mt-reset confirm --no-backup');
+check('mt-reset confirm --no-backup skips the backup', r.exit === 0 && JSON.parse(r.text).ok && w.calls.at(-1)[0] === 'mtReset().then(JSON.stringify)' && w.runs.length === runsBeforeNoBackup, r.text);
+
+const failBackup = world({ failGuest: true });
+const fout = [];
+for await (const m of failBackup.run('mt-reset confirm')) fout.push(m);
+check('failed backup aborts the reset', fout.at(-1).exit === 1 && fout.some(m => m.stderr && m.stderr.includes('backup failed')) && failBackup.closed === 0 && failBackup.store.has('installed'), fout);
 
 const beforeSuspend = w.closed;
 w.store.set('installed', 'https://alpinelinux.org/rootfs.tar.gz');

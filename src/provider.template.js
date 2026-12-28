@@ -56,7 +56,7 @@ if (/cpu-worker/.test(self.location)) {
 class MicroTermForMinis extends ComputerProvider {
   static id = 'local.minis.microterm-noctis';
   static name = 'MicroTerm NOCTIS';
-  static version = '1.8.0';
+  static version = '1.9.0';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;
@@ -68,7 +68,7 @@ class MicroTermForMinis extends ComputerProvider {
     notes: 'It is an emulated computer with 0.5 to 1 GB of memory (see `free -m`): slower than a real one, so prefer `apk add` over compiling. It starts as a small Alpine with bash and curl; add python3, git and the like with `apk add`. '
       + 'Installed packages and files stay. TCP, UDP and ping (also traceroute) go out through the phone and only while a command is running; there is no QUIC (HTTP/3), no multicast, and nothing can connect to it from outside. '
       + 'It is paused some minutes after the last command, with everything that runs in the background. '
-      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-diag`, `mt-disk`, `mt-trim`, `mt-backup`, `mt-restore`, `mt-checkpoint`, `mt-suspend`, `mt-reboot`, `mt-snapinfo`, `mt-events`, `mt-reset confirm`, `mt-provision`, `mt-packages`, `mt-mirror`, `mt-tail`, `mt-info`, `mt-ps`, `mt-services`, `mt-quota`, `mt-net`, `mt-rng`, `mt-clock`. '
+      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-diag`, `mt-disk`, `mt-trim`, `mt-backup`, `mt-backups`, `mt-restore`, `mt-report`, `mt-checkpoint`, `mt-suspend`, `mt-reboot`, `mt-snapinfo`, `mt-events`, `mt-reset confirm`, `mt-provision`, `mt-packages`, `mt-mirror`, `mt-tail`, `mt-info`, `mt-ps`, `mt-services`, `mt-quota`, `mt-net`, `mt-rng`, `mt-clock`. '
       + 'On a fresh disk, the Extra Packages, Alpine Mirror, Hostname, Timezone, First-Boot Setup and Startup Command settings are applied once on the first command; `mt-provision` re-applies them on an existing disk.'
   };
   static fields = [
@@ -347,6 +347,8 @@ class MicroTermForMinis extends ComputerProvider {
       'mt-snapinfo [--text]     last snapshot, checkpoint and resume state',
       'mt-events [lines] [--json] recent machine events',
       'mt-reset confirm         wipe the disk and snapshots, start fresh next time',
+      'mt-backups [lines]       list backup archives in the chat workspace',
+      'mt-report                write a diagnostic report to the chat workspace',
       'mt-packages [pkg...]     list installed packages, or install Alpine packages',
       'mt-provision [--status]  re-apply provisioning settings on this disk',
       'mt-mirror [URL|--reset]  show or set /etc/apk/repositories (--update refreshes)',
@@ -418,13 +420,20 @@ class MicroTermForMinis extends ComputerProvider {
       return result(list.length ? list.map(e => `${new Date(e.at).toISOString()} ${e.event} ${typeof e.detail === 'string' ? e.detail : JSON.stringify(e.detail)}`).join('\n') : '(no events)', !list.length);
     }
     if (command === 'mt-reset' || /^mt-reset\s+/.test(command)) {
-      if (command !== 'mt-reset confirm') return result('usage: mt-reset confirm — wipes the disk and snapshots; installed packages and files are lost', true);
+      const args = command.slice('mt-reset'.length).trim();
+      if (args !== 'confirm' && args !== 'confirm --no-backup')
+        return result('usage: mt-reset confirm [--no-backup] — wipes the disk and snapshots; installed packages and files are lost', true);
       const page = await this.connect(ctx);
-      const done = await page.evaluate('mtReset().then(JSON.stringify)', null, { signal: ctx.signal, timeout: 20000 });
-      await page.close().catch(() => {});
-      this.page = null;
-      host.store.delete('installed');
-      return result(done);
+      if (args === 'confirm --no-backup' || !this.phoneWritable(ctx, 'workspace')) {
+        const done = await page.evaluate('mtReset().then(JSON.stringify)', null, { signal: ctx.signal, timeout: 20000 });
+        await page.close().catch(() => {});
+        this.page = null;
+        host.store.delete('installed');
+        return result(done);
+      }
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
+      const name = `microterm-backup-${stamp}.tar.gz`;
+      return { guest: this.backupCommand(this.phoneDir(req), name), reset: { name } };
     }
     if (command === 'mt-diag') {
       const page = await this.connect(ctx);
@@ -503,16 +512,54 @@ class MicroTermForMinis extends ComputerProvider {
       const name = command.slice('mt-backup'.length).trim() || 'microterm-backup.tar.gz';
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.tar\.gz$/.test(name)) return result('usage: mt-backup [name.tar.gz]', true);
       if (!this.phoneWritable(ctx, 'workspace')) return result('mt-backup: the chat workspace is not writable (check Phone Files permission)', true);
-      const dir = this.phoneDir(req);
-      return { guest: `test -d ${shellQuote(dir + '/workspace')} && tar -czf ${shellQuote(dir + '/workspace/' + name)} --exclude=./workspace -C /run/data . && ls -lh ${shellQuote(dir + '/workspace/' + name)}` };
+      return { guest: this.backupCommand(this.phoneDir(req), name) };
+    }
+    if (command === 'mt-backups' || /^mt-backups\s+/.test(command)) {
+      const args = command.slice('mt-backups'.length).trim();
+      if (args && !/^\d+$/.test(args)) return result('usage: mt-backups [lines]', true);
+      if (!this.phoneWritable(ctx, 'workspace')) return result('mt-backups: the chat workspace is not readable (check Phone Files permission)', true);
+      const ws = shellQuote(this.phoneDir(req) + '/workspace');
+      return { guest: `ls -lh ${ws}/*.tar.gz 2>/dev/null | tail -n ${Math.max(1, Math.min(Number(args || 20), 100))} || true` };
     }
     if (command === 'mt-restore' || /^mt-restore\s+/.test(command)) {
       const args = command.slice('mt-restore'.length).trim().split(/\s+/);
-      if (args.length !== 2 || args[1] !== 'confirm' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.tar\.gz$/.test(args[0]))
-        return result('usage: mt-restore <name.tar.gz> confirm — overwrites the data disk', true);
-      if (!this.phoneWritable(ctx, 'workspace')) return result('mt-restore: the chat workspace is not readable (check Phone Files permission)', true);
-      const dir = this.phoneDir(req);
-      return { guest: `test -f ${shellQuote(dir + '/workspace/' + args[0])} && tar -xzf ${shellQuote(dir + '/workspace/' + args[0])} --exclude=./workspace -C /run/data && echo restored` };
+      if (args.length < 2 || args[1] !== 'confirm' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.tar\.gz$/.test(args[0]))
+        return result('usage: mt-restore <name.tar.gz> confirm [--no-check] [--attachments]', true);
+      const noCheck = args.includes('--no-check'), attachments = args.includes('--attachments');
+      const folder = attachments ? 'attachments' : 'workspace';
+      if (!this.phoneWritable(ctx, folder)) return result(`mt-restore: the chat ${folder} is not readable (check Phone Files permission)`, true);
+      return { guest: this.restoreCommand(this.phoneDir(req), args[0], attachments, !noCheck) };
+    }
+    if (command === 'mt-report') {
+      const page = await this.connect(ctx);
+      if (!this.phoneWritable(ctx, 'workspace')) return result('mt-report: the chat workspace is not writable (check Phone Files permission)', true);
+      const status = JSON.parse(await page.evaluate('JSON.stringify(mtStatus())', null, { signal: ctx.signal }));
+      const log = JSON.parse(await page.evaluate('JSON.stringify(mtLog(arg))', 40, { signal: ctx.signal }));
+      const events = JSON.parse(await page.evaluate('JSON.stringify(mtHistory(arg))', 20, { signal: ctx.signal }));
+      const agentInfo = this.agent >= 4 ? await page.evaluate('mtAgentInfo().then(JSON.stringify)', null, { signal: ctx.signal }).catch(() => null) : null;
+      const files = host.store.get('files');
+      const c = ctx.config || {};
+      const md = [
+        '# MicroTerm NOCTIS report',
+        '',
+        `- provider: ${this.constructor.name} ${this.constructor.version} (${this.constructor.id})`,
+        `- phone: ${host.app && host.app.osVersion || '?'}, cores: ${status.clock?.cores ?? '?'}, memory: ${status.clock?.memoryMB ?? '?'} MiB, disk: ${status.boot?.diskMB ?? '?'} MiB, jit step: ${status.clock?.jitStep ?? '?'}`,
+        `- boot: ${status.boot?.resumed ? 'resumed' : 'cold'}, reseed: ${status.clock?.resumeReseed || 'none'}, safe mode: ${status.boot?.safeMode ? 'yes' : 'no'}`,
+        `- configured: mirror=${c.mirror || 'auto'}, packages=${c.packages || '(none)'}, hostname=${c.hostname || 'auto'}, timezone=${c.timezone || 'auto'}, startup=${c.bootScript ? '(set)' : '(none)'}, setup=${c.setup ? '(set)' : '(none)'}`,
+        `- cached files: ${files ? (files.manifest?.version || '?') + ' (' + Object.keys(files.files || {}).length + ' assets)' : 'none'}`,
+        agentInfo ? `- guest: ${agentInfo.osRelease?.PRETTY_NAME || '?'} ${agentInfo.kernel || ''}, uptime ${Math.round(agentInfo.uptime || 0)} s, processes ${agentInfo.processes}` : '',
+        '',
+        '## Recent events',
+        ...events.map(e => `- ${new Date(e.at).toISOString()} ${e.event} ${typeof e.detail === 'string' ? e.detail : JSON.stringify(e.detail)}`),
+        '',
+        '## Boot log',
+        '```',
+        ...log,
+        '```',
+        ''
+      ].filter(x => x !== '').join('\n');
+      const path = shellQuote(this.phoneDir(req) + '/workspace/microterm-report.md');
+      return { guest: `printf '%s\\n' ${shellQuote(md)} > ${path} && ls -lh ${path}` };
     }
     const tail = /^mt-tail(?:\s+(\d+))?$/.exec(command);
     if (tail) return { guest: 'tail -n ' + Math.max(1, Math.min(Number(tail[1] || 20), 500)) + ' -f /dev/kmsg' };
@@ -589,6 +636,20 @@ class MicroTermForMinis extends ComputerProvider {
     if (!f || !f.allowed) return false;
     const blocked = [...(f.readOnly || []), ...(f.webdavOnly || [])];
     return !blocked.some(x => x === '' || x === '/' || x === '.' || x === folder || x.startsWith(folder + '/'));
+  }
+
+  backupCommand(dir, name) {
+    const ws = shellQuote(dir + '/workspace'), file = shellQuote(name);
+    return `test -d ${ws} && tar -czf ${ws}/${file} --exclude=./workspace -C /run/data . && (cd ${ws} && sha256sum ${file} > ${file}.sha256) && ls -lh ${ws}/${file}`;
+  }
+
+  restoreCommand(dir, name, attachments = false, check = true) {
+    const base = shellQuote(dir + '/' + (attachments ? 'attachments' : 'workspace')), file = shellQuote(name);
+    const verify = check
+      ? `[ -f ${base}/${file}.sha256 ] && (cd ${base} && sha256sum -c ${file}.sha256) || echo "[minis: no checksum for ${name}; restoring anyway]"`
+      : '';
+    const extract = `tar -xzf ${base}/${file} --exclude=./workspace -C /run/data && echo restored`;
+    return verify ? verify + ' && ' + extract : extract;
   }
 
   diskText(r) {
@@ -707,6 +768,20 @@ class MicroTermForMinis extends ComputerProvider {
       const reclaimed = Math.max(0, before.allocatedBytes - after.allocatedBytes);
       await page.evaluate('mtNoteTrim(arg)', reclaimed, KEPT).catch(() => {});
       yield { stderr: `[minis: OPFS reclaimed ${reclaimed} bytes (extents ${before.extentCount} -> ${after.extentCount})]\n` };
+    }
+    if (done && done.reset) {
+      if (code === 0) {
+        const wiped = await page.evaluate('mtReset().then(JSON.stringify)', null, { signal: ctx.signal, timeout: 20000 });
+        await page.close().catch(() => {});
+        this.page = null;
+        host.store.delete('installed');
+        yield { stderr: `[minis: backup ${done.reset.name} saved; disk wiped]\n` };
+        yield { exit: 0 };
+      } else {
+        yield { stderr: '[minis: backup failed; the disk was not wiped]\n' };
+        yield { exit: code };
+      }
+      return;
     }
     if (done && done.provision) {
       if (code === 0) host.store.delete('provision');
