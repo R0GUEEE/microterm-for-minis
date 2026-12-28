@@ -32,6 +32,7 @@ const ALPINE = 'https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/alp
 // enlarged at the next cold start and can never be made smaller again.
 const DISK_MB = 65536;
 const KEPT = { signal: null }; // the page's, not a command's
+const shellQuote = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
 // What the emulator's cores load as their JIT host: the real one, which then says
 // less about this browser than it found. `without`: 4 is tail calls, 64 an iPhone,
 // which gets 2,048 compiled blocks for each core; 256 gets 2,048 for all of them.
@@ -55,7 +56,7 @@ if (/cpu-worker/.test(self.location)) {
 class MicroTermForMinis extends ComputerProvider {
   static id = 'local.minis.microterm-noctis';
   static name = 'MicroTerm NOCTIS';
-  static version = '1.2.0';
+  static version = '1.3.0';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;
@@ -66,7 +67,7 @@ class MicroTermForMinis extends ComputerProvider {
     notes: 'It is an emulated computer with 0.5 to 1 GB of memory (see `free -m`): slower than a real one, so prefer `apk add` over compiling. It starts as a small Alpine with bash and curl; add python3, git and the like with `apk add`. '
       + 'Installed packages and files stay. TCP, UDP and ping (also traceroute) go out through the phone and only while a command is running; there is no QUIC (HTTP/3), no multicast, and nothing can connect to it from outside. '
       + 'It is paused some minutes after the last command, with everything that runs in the background. '
-      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-checkpoint`, `mt-reset confirm`, `mt-rng`, `mt-clock`. '
+      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-diag`, `mt-checkpoint`, `mt-reset confirm`, `mt-packages`, `mt-mirror`, `mt-tail`, `mt-rng`, `mt-clock`. '
       + 'On a fresh disk, the Extra Packages, Alpine Mirror, Hostname, Timezone and First-Boot Setup settings are applied once on the first command.'
   };
   static fields = [
@@ -130,16 +131,21 @@ class MicroTermForMinis extends ComputerProvider {
 
   // The root file system and its packages' addresses. Alpine and its mirrors
   // have the checksum beside each file.
-  async system(config) {
-    const url = String(config.system || ALPINE).trim();
-    if (!/^https?:\/\//.test(url)) throw new Error('Alpine System is not a web address: ' + url);
-    const at = /^(.*\/(?:v\d+\.\d+|edge))\/releases\/[^/]+\/[^/]+$/.exec(url);
-    let repositories = at ? [at[1] + '/main', at[1] + '/community'] : [];
+  repositoryBase(config) {
     const mirror = String(config.mirror || '').trim().replace(/\/+$/, '');
     if (mirror) {
       if (!/^https?:\/\/[A-Za-z0-9._~:/?#@%+=-]+$/.test(mirror)) throw new Error('Alpine Mirror is not a web address');
-      repositories = [mirror + '/main', mirror + '/community'];
+      return mirror;
     }
+    const at = /^(.*\/(?:v\d+\.\d+|edge))\/releases\/[^/]+\/[^/]+$/.exec(String(config.system || ALPINE).trim());
+    return at ? at[1] : 'https://dl-cdn.alpinelinux.org/alpine/v3.25';
+  }
+
+  async system(config) {
+    const url = String(config.system || ALPINE).trim();
+    if (!/^https?:\/\//.test(url)) throw new Error('Alpine System is not a web address: ' + url);
+    const base = this.repositoryBase(config);
+    const repositories = [base + '/main', base + '/community'];
     const file = { url, keep: false };
     if (host.store.get('installed')) return { file, repositories }; // not downloaded again
     const r = await host.fetch(url + '.sha256').catch(() => null);
@@ -322,8 +328,12 @@ class MicroTermForMinis extends ComputerProvider {
       'mt-help                 list these commands',
       'mt-status [--text]       machine, JIT, entropy, boot and snapshot status',
       'mt-log [lines]           recent boot and console messages (default 40)',
+      'mt-diag                  full JSON diagnostic bundle',
       'mt-checkpoint            save the machine state now (no commands running)',
       'mt-reset confirm         wipe the disk and snapshots, start fresh next time',
+      'mt-packages [pkg...]     list installed packages, or install Alpine packages',
+      'mt-mirror [URL|--reset]  show or set /etc/apk/repositories (--update refreshes)',
+      'mt-tail [lines]          follow the guest kernel log (default 20)',
       'mt-rng                   host TRNG counters per CPU',
       'mt-clock                 clock and VMGenID reseed events'
     ].join('\n'));
@@ -360,6 +370,46 @@ class MicroTermForMinis extends ComputerProvider {
       host.store.delete('installed');
       return result(done);
     }
+    if (command === 'mt-diag') {
+      const page = await this.connect(ctx);
+      const status = JSON.parse(await page.evaluate('JSON.stringify(mtStatus())', null, { signal: ctx.signal }));
+      const log = JSON.parse(await page.evaluate('JSON.stringify(mtLog(arg))', 200, { signal: ctx.signal }));
+      const files = host.store.get('files');
+      const c = ctx.config || {};
+      return result(JSON.stringify({
+        provider: { id: this.constructor.id, name: this.constructor.name, version: this.constructor.version, api: this.constructor.api },
+        app: host.app || null,
+        jit: this.jit(c),
+        config: { system: c.system || null, source: c.source || null, cores: c.cores, memory: c.memory, jit: c.jit, mirror: c.mirror || null, packages: c.packages || null, hostname: c.hostname || null, timezone: c.timezone || null, setup: c.setup ? '(set)' : '' },
+        files: files ? { id: files.manifest?.id, version: files.manifest?.version, by: files.by, base: files.base, count: Object.keys(files.files || {}).length } : null,
+        status,
+        log
+      }));
+    }
+    if (command === 'mt-packages' || /^mt-packages\s+/.test(command)) {
+      const args = command.slice('mt-packages'.length).trim();
+      if (!args) return { guest: 'apk info' };
+      const names = args.split(/[\s,]+/).filter(Boolean);
+      if (names.length > 40 || names.some(p => !/^[a-z0-9][a-z0-9+._-]*(@[a-z0-9._-]+)?$/.test(p)))
+        return result('usage: mt-packages [pkg...] — Alpine package names separated by spaces', true);
+      return { guest: 'apk add --no-cache ' + names.map(shellQuote).join(' ') };
+    }
+    if (command === 'mt-mirror' || /^mt-mirror\s+/.test(command)) {
+      const args = command.slice('mt-mirror'.length).trim();
+      if (!args) return { guest: 'cat /etc/apk/repositories' };
+      if (args === '--reset') {
+        const base = this.repositoryBase(ctx.config);
+        return { guest: 'printf "%s\\n" ' + [base + '/main', base + '/community'].map(shellQuote).join(' ') + ' > /etc/apk/repositories && cat /etc/apk/repositories' };
+      }
+      const m = /^(\S+)(?:\s+(--update))?$/.exec(args);
+      if (!m) return result('usage: mt-mirror [URL|--reset] [--update]', true);
+      const url = m[1].replace(/\/+$/, '');
+      if (!/^https?:\/\/[A-Za-z0-9._~:/?#@%+=-]+$/.test(url)) return result('mt-mirror: not a valid web address', true);
+      const write = 'printf "%s\\n" ' + [url + '/main', url + '/community'].map(shellQuote).join(' ') + ' > /etc/apk/repositories';
+      return { guest: write + (m[2] ? ' && apk update' : '') + ' && cat /etc/apk/repositories' };
+    }
+    const tail = /^mt-tail(?:\s+(\d+))?$/.exec(command);
+    if (tail) return { guest: 'tail -n ' + Math.max(1, Math.min(Number(tail[1] || 20), 500)) + ' -f /dev/kmsg' };
     return null;
   }
 
@@ -429,13 +479,11 @@ class MicroTermForMinis extends ComputerProvider {
 
   async *exec(req, ctx) {
     const command = req.command.trim();
-    if (/^mt-/.test(command)) {
-      const done = await this.control(command, ctx);
-      if (done) {
-        yield { [done.error ? 'stderr' : 'stdout']: done.text + '\n' };
-        yield { exit: done.error ? 1 : 0 };
-        return;
-      }
+    const done = /^mt-/.test(command) ? await this.control(command, ctx) : null;
+    if (done && !done.guest) {
+      yield { [done.error ? 'stderr' : 'stdout']: done.text + '\n' };
+      yield { exit: done.error ? 1 : 0 };
+      return;
     }
     const page = await this.connect(ctx);
     if (ctx.signal.aborted) return;
@@ -444,8 +492,8 @@ class MicroTermForMinis extends ComputerProvider {
       host.store.set('jit', Object.assign(host.store.get('jit'), { told: true }));
       yield { stderr: '[This computer now runs without JIT compilation, several times as slow: the page it runs in had ended while it started. JIT is tried again in a week, or as soon as JIT Compilation has been switched off and on in the computer\'s settings.]\n' };
     }
-    const request = Object.assign(this.request(req, ctx), { command: req.command });
-    const pending = host.store.get('provision');
+    const request = Object.assign(this.request(req, ctx), { command: done ? done.guest : req.command });
+    const pending = done ? null : host.store.get('provision');
     if (pending) {
       yield { stderr: '[minis: first-boot setup]\n' };
       let done = 1;

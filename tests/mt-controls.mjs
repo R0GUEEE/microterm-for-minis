@@ -9,7 +9,7 @@ const { source, page } = load();
 // ---- provider side
 function world() {
   const store = new Map([['installed', 'https://alpinelinux.org/rootfs.tar.gz']]);
-  const calls = [];
+  const calls = [], runs = [];
   let closed = 0;
   const pageStub = {
     alive: async () => true,
@@ -30,6 +30,7 @@ function world() {
       if (code === 'JSON.stringify(mtLog(arg))') return JSON.stringify(arg > 3 ? ['a', 'b', 'c'] : []);
       if (code === 'mtCheckpoint().then(JSON.stringify)') return JSON.stringify({ ok: true, synced: true, ms: 42, bytes: 4096 });
       if (code === 'mtReset().then(JSON.stringify)') return JSON.stringify({ ok: true });
+      if (code === 'run(arg)') { runs.push(arg.request); return; }
       throw new Error('unexpected evaluate: ' + code);
     },
   };
@@ -48,11 +49,19 @@ function world() {
   });
   const cfg = Object.fromEntries(C.fields.filter(f => f.default !== undefined).map(f => [f.key, f.default]));
   return {
-    C, calls, store,
+    C, calls, runs, store,
     get closed() { return closed; },
     run(command) {
       const c = new C();
-      return c.exec({ command }, { config: cfg, signal: { aborted: false } });
+      return c.exec({ command }, {
+        config: cfg, signal: new AbortController().signal,
+        phone: {
+          env: () => ({}),
+          files: { allowed: false, token: '', readOnly: [], webdavOnly: [] },
+          commands: { allowed: false, names: [] },
+          network: { allowed: false },
+        },
+      });
     },
   };
 }
@@ -76,11 +85,11 @@ const before = w.calls.length;
 r = await joined('mt-status');
 const status = JSON.parse(r.text);
 check('mt-status exits 0 and connects', r.exit === 0 && w.calls.length > before);
-check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.2.0' && status.jitStep === 0, status.provider);
+check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.3.0' && status.jitStep === 0, status.provider);
 check('mt-status includes clock, rng, boot, jobs', status.clock.build === 'abc' && status.rng.counters[0].calls === 7 && status.boot.diskMB === 512 && status.jobs === 0, status);
 
 r = await joined('mt-status --text');
-check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.2.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
+check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.3.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
 
 r = await joined('mt-log 7');
 check('mt-log forwards the line limit', r.exit === 0 && r.text === 'a\nb\nc\n' && w.calls.at(-1)[1] === 7, r.text);
@@ -99,6 +108,31 @@ r = await joined('mt-rng');
 check('mt-rng still works', r.exit === 0 && r.text.includes('"calls":7'), r.text);
 r = await joined('mt-clock');
 check('mt-clock still works', r.exit === 0 && r.text.includes('"build":"abc"'), r.text);
+
+r = await joined('mt-diag');
+const diag = JSON.parse(r.text);
+check('mt-diag bundles provider, config, files, status and log', r.exit === 0 && diag.provider.id === 'local.minis.microterm-noctis' && diag.jit && diag.status.boot.diskMB === 512 && Array.isArray(diag.log) && w.calls.some(c => c[1] === 200), r.text.slice(0, 200));
+
+r = await joined('mt-packages');
+check('mt-packages lists installed packages', r.exit === 0 && w.runs.at(-1).command === 'apk info', w.runs.at(-1));
+r = await joined('mt-packages python3, git nodejs@3.25');
+check('mt-packages installs validated packages', r.exit === 0 && w.runs.at(-1).command === "apk add --no-cache 'python3' 'git' 'nodejs@3.25'", w.runs.at(-1));
+r = await joined('mt-packages git; bad');
+check('mt-packages rejects bad package names', r.exit === 1 && r.text.includes('usage: mt-packages'), r.text);
+
+r = await joined('mt-mirror');
+check('mt-mirror shows current repositories', r.exit === 0 && w.runs.at(-1).command === 'cat /etc/apk/repositories', w.runs.at(-1));
+r = await joined('mt-mirror https://mirror.example/alpine/v3.25/ --update');
+check('mt-mirror writes repositories and refreshes', r.exit === 0 && w.runs.at(-1).command.includes("printf \"%s\\n\" 'https://mirror.example/alpine/v3.25/main' 'https://mirror.example/alpine/v3.25/community' > /etc/apk/repositories && apk update && cat /etc/apk/repositories"), w.runs.at(-1));
+r = await joined('mt-mirror --reset');
+check('mt-mirror --reset derives from Alpine System', r.exit === 0 && w.runs.at(-1).command.includes('https://dl-cdn.alpinelinux.org/alpine/v3.25/main'), w.runs.at(-1));
+r = await joined('mt-mirror https://bad/$url');
+check('mt-mirror rejects invalid addresses', r.exit === 1 && r.text.includes('not a valid web address'), r.text);
+
+r = await joined('mt-tail 50');
+check('mt-tail follows the kernel log', r.exit === 0 && w.runs.at(-1).command === 'tail -n 50 -f /dev/kmsg', w.runs.at(-1));
+r = await joined('mt-tail 9999');
+check('mt-tail clamps the line count', r.exit === 0 && w.runs.at(-1).command === 'tail -n 500 -f /dev/kmsg', w.runs.at(-1));
 
 // Unknown mt-* names must reach the guest.
 let ran = false;

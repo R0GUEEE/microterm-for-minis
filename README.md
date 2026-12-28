@@ -28,8 +28,12 @@ These run as chat commands on the computer and are handled by the provider befor
 - `mt-help` — list the control commands.
 - `mt-status` — JSON report with provider identity, cores, memory, disk size, JIT step, boot timing, entropy counters, active jobs, last checkpoint and guest resource figures when recent. `mt-status --text` prints a short summary.
 - `mt-log [lines]` — last boot and console messages (default 40, maximum 400).
+- `mt-diag` — full JSON diagnostic bundle (provider identity, settings, cached file list, machine status, last 200 log lines). Setup commands are redacted.
 - `mt-checkpoint` — sync the guest and save the machine state now, instead of waiting for the idle suspend. Refuses while commands are running.
 - `mt-reset confirm` — wipe the ext4 disk and cached VM snapshot and close the page; the next command cold boots a fresh Alpine system. Requires `confirm` and deletes installed packages and files.
+- `mt-packages [pkg...]` — list installed packages, or install validated Alpine packages with `apk add --no-cache`.
+- `mt-mirror [URL|--reset] [--update]` — show or replace `/etc/apk/repositories` on an existing disk; `--reset` derives it from the settings, `--update` refreshes the apk index.
+- `mt-tail [lines]` — follow the guest kernel log (`/dev/kmsg`), default 20 lines; stop the command to end it.
 - `mt-rng` and `mt-clock` — upstream Enhanced entropy counters and clock/VMGenID reseed events.
 
 Unknown `mt-*` names pass through to the guest as normal shell commands.
