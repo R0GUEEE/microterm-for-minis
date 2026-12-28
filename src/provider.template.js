@@ -56,7 +56,7 @@ if (/cpu-worker/.test(self.location)) {
 class MicroTermForMinis extends ComputerProvider {
   static id = 'local.minis.microterm-noctis';
   static name = 'MicroTerm NOCTIS';
-  static version = '1.9.0';
+  static version = '1.10.0';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;
@@ -355,9 +355,9 @@ class MicroTermForMinis extends ComputerProvider {
       'mt-tail [lines]          follow the guest kernel log (default 20)',
       'mt-info [--json]         OS, kernel, uptime, hostname and package count',
       'mt-ps [limit] [--json]   processes by RSS from the guest agent',
-      'mt-services [action]     list services or run rc-service status/start/stop/restart',
-      'mt-quota [path]          largest directories under a path (default /run/data)',
-      'mt-net [host]            addresses, routes, resolver and optional HTTP check',
+      'mt-services [action]     list services or run rc-service status/start/stop/restart (--json)',
+      'mt-quota [path]          largest directories under a path (default /run/data, --json)',
+      'mt-net [host]            addresses, routes, resolver and optional HTTP check (--json)',
       'mt-rng                   host TRNG counters per CPU',
       'mt-clock                 clock and VMGenID reseed events'
     ].join('\n'));
@@ -440,6 +440,8 @@ class MicroTermForMinis extends ComputerProvider {
       const status = JSON.parse(await page.evaluate('JSON.stringify(mtStatus())', null, { signal: ctx.signal }));
       const log = JSON.parse(await page.evaluate('JSON.stringify(mtLog(arg))', 200, { signal: ctx.signal }));
       const agentInfo = this.agent >= 4 ? await page.evaluate('mtAgentInfo().then(JSON.stringify)', null, { signal: ctx.signal }).catch(() => null) : null;
+      const agentServices = this.agent >= 5 ? await page.evaluate('mtAgentServices().then(JSON.stringify)', null, { signal: ctx.signal }).catch(() => null) : null;
+      const agentNet = this.agent >= 5 ? await page.evaluate('mtAgentNet().then(JSON.stringify)', null, { signal: ctx.signal }).catch(() => null) : null;
       const events = JSON.parse(await page.evaluate('JSON.stringify(mtHistory(arg))', 60, { signal: ctx.signal }));
       const files = host.store.get('files');
       const c = ctx.config || {};
@@ -450,6 +452,8 @@ class MicroTermForMinis extends ComputerProvider {
         config: { system: c.system || null, source: c.source || null, cores: c.cores, memory: c.memory, jit: c.jit, mirror: c.mirror || null, packages: c.packages || null, hostname: c.hostname || null, timezone: c.timezone || null, setup: c.setup ? '(set)' : '' },
         files: files ? { id: files.manifest?.id, version: files.manifest?.version, by: files.by, base: files.base, count: Object.keys(files.files || {}).length } : null,
         agentInfo: agentInfo ? JSON.parse(agentInfo) : null,
+        agentServices: agentServices ? JSON.parse(agentServices) : null,
+        agentNet: agentNet ? JSON.parse(agentNet) : null,
         events,
         status,
         log
@@ -586,7 +590,12 @@ class MicroTermForMinis extends ComputerProvider {
       for (const p of procs) lines.push(`${String(p.pid).padStart(6)} ${String(p.ppid).padStart(5)} ${String(Math.round(p.rss / 1024)).padStart(6)}K ${p.stat} ${p.comm} ${p.cmd}`.trimEnd());
       return result(lines.join('\n'));
     }
-    if (command === 'mt-services' || /^mt-services\s+/.test(command)) {
+    if (command === 'mt-services --json' || command === 'mt-services' || /^mt-services\s+/.test(command)) {
+      if (command === 'mt-services --json') {
+        const page = await this.connect(ctx);
+        if (this.agent < 5) return result('mt-services --json needs a boot image with agent version 5', true);
+        return result(await page.evaluate('mtAgentServices().then(JSON.stringify)', null, { signal: ctx.signal }));
+      }
       const args = command.slice('mt-services'.length).trim().split(/\s+/).filter(Boolean);
       if (!args.length) return { guest: 'rc-service -l 2>/dev/null | head -n 80' };
       if (args[0] === 'status' && args.length === 1) return { guest: 'rc-status -a 2>/dev/null || rc-status' };
@@ -596,12 +605,24 @@ class MicroTermForMinis extends ComputerProvider {
       return { guest: 'rc-service ' + shellQuote(args[1]) + ' ' + args[0] };
     }
     if (command === 'mt-quota' || /^mt-quota\s+/.test(command)) {
-      const path = command.slice('mt-quota'.length).trim() || '/run/data';
-      if (!/^\/[A-Za-z0-9._/+@-]*$/.test(path) || path.includes('..'))
-        return result('usage: mt-quota [path] — an absolute path without ..', true);
+      const args = command.slice('mt-quota'.length).trim().split(/\s+/).filter(Boolean);
+      const json = args.includes('--json');
+      const path = args.filter(a => a !== '--json')[0] || '/run/data';
+      if (args.length > 2 || !/^\/[A-Za-z0-9._/+@-]*$/.test(path) || path.includes('..'))
+        return result('usage: mt-quota [path] [--json] — an absolute path without ..', true);
+      if (json) {
+        const page = await this.connect(ctx);
+        if (this.agent < 5) return result('mt-quota --json needs a boot image with agent version 5', true);
+        return result(await page.evaluate('mtAgentDiskUsage(arg).then(JSON.stringify)', path.replace(/\/+$/, '') || '/', { signal: ctx.signal }));
+      }
       return { guest: 'du -h -d 2 ' + shellQuote(path.replace(/\/+$/, '') || '/') + ' 2>/dev/null | sort -h | tail -n 30' };
     }
     if (command === 'mt-net' || /^mt-net\s+/.test(command)) {
+      if (command === 'mt-net --json') {
+        const page = await this.connect(ctx);
+        if (this.agent < 5) return result('mt-net --json needs a boot image with agent version 5', true);
+        return result(await page.evaluate('mtAgentNet().then(JSON.stringify)', null, { signal: ctx.signal }));
+      }
       const host = command.slice('mt-net'.length).trim();
       if (host && !/^[A-Za-z0-9._/-]{1,128}$/.test(host)) return result('usage: mt-net [host]', true);
       const base = 'ip addr show; ip route; cat /etc/resolv.conf; nft list ruleset 2>/dev/null | head -n 30';

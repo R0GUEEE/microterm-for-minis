@@ -102,7 +102,7 @@ func agentInfo() map[string]any {
 	mem := readMemInfo()
 	total, available := mem["MemTotal"], mem["MemAvailable"]
 	return map[string]any{
-		"version":   4,
+		"version":   5,
 		"hostname":  host,
 		"osRelease": readOSRelease(),
 		"kernel":    kernel,

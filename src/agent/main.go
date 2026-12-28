@@ -96,6 +96,17 @@ func main() {
 			}
 			_ = json.Unmarshal(what, &o)
 			go sendJSON(s, agentPs(o.Limit))
+		case "services":
+			go sendJSON(s, agentServices())
+		case "net":
+			go sendJSON(s, agentNet())
+		case "diskusage":
+			var o struct {
+				Path  string `json:"path"`
+				Limit int    `json:"limit"`
+			}
+			_ = json.Unmarshal(what, &o)
+			go sendJSON(s, agentDiskUsage(o.Path, o.Limit))
 		case "sync":
 			go func() {
 				syscall.Sync()
@@ -113,7 +124,7 @@ func main() {
 		_ = json.Unmarshal(p, &o)
 		setClock(o.Time)
 		_, err := os.Stat("/etc/.microterm-safe-mode")
-		return map[string]any{"version": 4, "safeMode": err == nil, "system": haveSystem()}
+		return map[string]any{"version": 5, "safeMode": err == nil, "system": haveSystem()}
 	}
 	setUpNetwork(m)
 	for {

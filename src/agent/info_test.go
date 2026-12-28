@@ -8,8 +8,8 @@ import (
 
 func TestAgentInfo(t *testing.T) {
 	info := agentInfo()
-	if info["version"] != 4 {
-		t.Fatalf("version = %v, want 4", info["version"])
+	if info["version"] != 5 {
+		t.Fatalf("version = %v, want 5", info["version"])
 	}
 	if info["arch"] != "arm64" {
 		t.Fatalf("arch = %v, want arm64", info["arch"])

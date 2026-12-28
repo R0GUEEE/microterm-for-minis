@@ -40,6 +40,9 @@ function world({ agentVersion = 9, failGuest = false } = {}) {
         { pid: 1, ppid: 0, rss: 4096, stat: 'S', comm: 'init', cmd: '/sbin/init' },
         { pid: 42, ppid: 1, rss: 2048, stat: 'R', comm: 'minis-agent', cmd: '/usr/local/bin/minis-agent' },
       ]);
+      if (code === 'mtAgentServices().then(JSON.stringify)') return JSON.stringify({ services: ['local'], runlevels: { default: ['local'] }, started: ['local'] });
+      if (code === 'mtAgentNet().then(JSON.stringify)') return JSON.stringify({ interfaces: [{ name: 'lo', state: 'UNKNOWN', addresses: ['127.0.0.1/8'] }], routes: [], nameservers: ['127.0.0.1'] });
+      if (code === 'mtAgentDiskUsage(arg).then(JSON.stringify)') return JSON.stringify({ path: arg, entries: [{ path: arg + '/root', bytes: 1234 }] });
       if (code === 'run(arg)') { runs.push(arg.request); return; }
       throw new Error('unexpected evaluate: ' + code);
     },
@@ -95,11 +98,11 @@ const before = w.calls.length;
 r = await joined('mt-status');
 const status = JSON.parse(r.text);
 check('mt-status exits 0 and connects', r.exit === 0 && w.calls.length > before);
-check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.9.0' && status.jitStep === 0, status.provider);
+check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.10.0' && status.jitStep === 0, status.provider);
 check('mt-status includes clock, rng, boot, jobs', status.clock.build === 'abc' && status.rng.counters[0].calls === 7 && status.boot.diskMB === 512 && status.jobs === 0, status);
 
 r = await joined('mt-status --text');
-check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.9.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
+check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.10.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
 
 r = await joined('mt-log 7');
 check('mt-log forwards the line limit', r.exit === 0 && r.text === 'a\nb\nc\n' && w.calls.at(-1)[1] === 7, r.text);
@@ -209,6 +212,20 @@ r = await joined('mt-net example.com');
 check('mt-net probes a host over HTTPS', r.exit === 0 && w.runs.at(-1).command.includes("curl -I -m 8 'https://example.com'"), w.runs.at(-1));
 r = await joined('mt-net bad;host');
 check('mt-net rejects invalid hostnames', r.exit === 1 && r.text.includes('usage: mt-net'), r.text);
+
+r = await joined('mt-services --json');
+check('mt-services --json uses the native report', r.exit === 0 && JSON.parse(r.text).services.includes('local'), r.text);
+r = await joined('mt-net --json');
+check('mt-net --json uses the native report', r.exit === 0 && JSON.parse(r.text).nameservers[0] === '127.0.0.1', r.text);
+r = await joined('mt-quota /root --json');
+check('mt-quota --json uses the native report', r.exit === 0 && JSON.parse(r.text).path === '/root' && w.calls.at(-1)[1] === '/root', r.text);
+r = await joined('mt-diag');
+check('mt-diag includes native services and net', JSON.parse(r.text).agentServices.services.includes('local') && JSON.parse(r.text).agentNet.nameservers[0] === '127.0.0.1');
+
+const oldAgent5 = world({ agentVersion: 4 });
+const o5 = [];
+for await (const m of oldAgent5.run('mt-net --json')) o5.push(m);
+check('v5 reports require agent version 5', o5.at(-1).exit === 1 && o5[0].stderr.includes('agent version 5'), o5);
 
 // Unknown mt-* names must reach the guest.
 let ran = false;

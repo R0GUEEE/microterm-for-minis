@@ -29,37 +29,37 @@
   },
   "rootfs": {
    "totalBytes": 13959168,
-   "compressedTotalBytes": 5882875,
+   "compressedTotalBytes": 5894087,
    "chunkSizeBytes": 3330048,
    "targetWireChunkBytes": 25165824,
-   "sha256": "52100dc9f3f1d6af1a2254dcc5d8802b64899bdf7af2718a8ad1c040a2e1f4ab",
+   "sha256": "b0bfd2f775059b90ca3aa69ef7a03ce1ce8ffa40ac03981b62a4cfeb4889ab52",
    "chunks": [
     {
      "index": 0,
      "offset": 0,
      "file": "rootfs-000.bin.gz",
      "uncompressedBytes": 3330048,
-     "compressedBytes": 1607314,
-     "sha256": "0348925397c7efa9caa0e16b640b1b54423679927d42e217176bb78ad675f55a",
-     "wireSha256": "f9265af9f84a6c51a243022c1a7ed04a51f2fe48bbf82f745ce28a9e523d9a3b"
+     "compressedBytes": 1607265,
+     "sha256": "b4523c7123193fa3eb0bd920db2ab4ef55980fa7feeb6e4c8dbdb53e53c5483a",
+     "wireSha256": "d80a4f017551916146e998b3f2772230b499ed77d03d3452ea79cc887283a173"
     },
     {
      "index": 1,
      "offset": 3330048,
      "file": "rootfs-001.bin.gz",
      "uncompressedBytes": 3330048,
-     "compressedBytes": 1407054,
-     "sha256": "91263ff4ce88244c43bbb2af46dfcd69bea53ac704897bf8a05b4556aed3607a",
-     "wireSha256": "b2a93fba76abc65546424e8b0daed05b0e8cf349fd5d6a736f6845e435651de8"
+     "compressedBytes": 1412426,
+     "sha256": "5cf62770294beb6387d04335eda8c14eece250ecc22d21330904565aa69052a1",
+     "wireSha256": "c7c9598d44bf2eb79bcb52b21fa176e0e7968600a1c5caa695ef3e987d23735a"
     },
     {
      "index": 2,
      "offset": 6660096,
      "file": "rootfs-002.bin.gz",
      "uncompressedBytes": 3330048,
-     "compressedBytes": 1327423,
-     "sha256": "a8f6de862fb3d60714e32ebfbc0436ee858aea2debe287f8dcab516c99ab1033",
-     "wireSha256": "841d2f0e0c0c982e2ad8f0a0ac37d41378e470b0eb8049fb3958fc756479115a"
+     "compressedBytes": 1333312,
+     "sha256": "d48e67344773bbd1a7dfeced7c4131ffd078adcf50ebde0a2f1d8b8eddb1df9c",
+     "wireSha256": "adcdcb424e8589e342de25a4ddb8a47e30ad3cebaad3be9791eb40372f8d095a"
     },
     {
      "index": 3,
@@ -124,16 +124,16 @@
    "bytes": 20504
   },
   "rootfs-000.bin.gz": {
-   "sha256": "f9265af9f84a6c51a243022c1a7ed04a51f2fe48bbf82f745ce28a9e523d9a3b",
-   "bytes": 1607314
+   "sha256": "d80a4f017551916146e998b3f2772230b499ed77d03d3452ea79cc887283a173",
+   "bytes": 1607265
   },
   "rootfs-001.bin.gz": {
-   "sha256": "b2a93fba76abc65546424e8b0daed05b0e8cf349fd5d6a736f6845e435651de8",
-   "bytes": 1407054
+   "sha256": "c7c9598d44bf2eb79bcb52b21fa176e0e7968600a1c5caa695ef3e987d23735a",
+   "bytes": 1412426
   },
   "rootfs-002.bin.gz": {
-   "sha256": "841d2f0e0c0c982e2ad8f0a0ac37d41378e470b0eb8049fb3958fc756479115a",
-   "bytes": 1327423
+   "sha256": "adcdcb424e8589e342de25a4ddb8a47e30ad3cebaad3be9791eb40372f8d095a",
+   "bytes": 1333312
   },
   "rootfs-003.bin.gz": {
    "sha256": "86c15d1928377c4a2e00db200ab8576e052bf296f7e040db0b6e4a5cc23849be",

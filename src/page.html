@@ -515,6 +515,9 @@ function agentCall(kind, arg = {}) {
 }
 const mtAgentInfo = () => agentCall('info');
 const mtAgentPs = limit => agentCall('ps', { limit });
+const mtAgentServices = () => agentCall('services');
+const mtAgentNet = () => agentCall('net');
+const mtAgentDiskUsage = (path, limit) => agentCall('diskusage', { path, limit });
 
 // ---- control plane for the provider's mt-* commands
 function mtStatus() {

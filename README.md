@@ -47,20 +47,21 @@ These run as chat commands on the computer and are handled by the provider befor
 - `mt-tail [lines]` — follow the guest kernel log (`/dev/kmsg`), default 20 lines; stop the command to end it.
 - `mt-info [--json]` — OS, kernel, architecture, hostname, uptime, installed package count and data disk usage; `--json` returns the native agent report.
 - `mt-ps [limit] [--json]` — processes sorted by RSS from the guest agent (default 25, max 100).
-- `mt-services [status|start NAME|stop NAME|restart NAME]` — list OpenRC services, show runlevels, or control one service.
-- `mt-quota [path]` — largest directories under a path (default `/run/data`).
-- `mt-net [host]` — addresses, routes, resolver and nftables rules, plus an optional HTTPS `curl -I` probe.
+- `mt-services [status|start NAME|stop NAME|restart NAME|--json]` — list OpenRC services, show runlevels, control one service, or return a native JSON report.
+- `mt-quota [path] [--json]` — largest directories under a path (default `/run/data`), or a native JSON report.
+- `mt-net [host|--json]` — addresses, routes, resolver and nftables rules, an optional HTTPS `curl -I` probe, or a native JSON report.
 - `mt-rng` and `mt-clock` — upstream Enhanced entropy counters and clock/VMGenID reseed events.
 
 Unknown `mt-*` names pass through to the guest as normal shell commands.
 
 ## Guest agent and native reports
 
-The boot image's Go agent now speaks protocol version 4 and answers two structured requests without starting a shell: `info` (OS release, kernel, hostname, uptime, memory, disk, DNS, process and run counts) and `ps` (processes sorted by RSS, from `/proc`). The page wraps them in `mtAgentInfo()` and `mtAgentPs(limit)`.
+The boot image's Go agent now speaks protocol version 5 and answers five structured requests without starting a shell: `info` (OS release, kernel, hostname, uptime, memory, disk, DNS, process and run counts), `ps` (processes sorted by RSS, from `/proc`), `services` (OpenRC `/etc/init.d`, `/etc/runlevels`, `/run/openrc/started`), `net` (interfaces, addresses, `/proc/net/route`, DNS) and `diskusage` (top-level file sizes under a path). The page wraps them in `mtAgentInfo()`, `mtAgentPs(limit)`, `mtAgentServices()`, `mtAgentNet()` and `mtAgentDiskUsage(path, limit)`.
 
 - `mt-info --json` prints the native info report; plain `mt-info` stays a shell summary compatible with older boot images.
 - `mt-ps [limit] [--json]` prints the process table (default 25, max 100) or JSON.
-- `mt-diag` includes the native `agentInfo` report when available.
+- `mt-services --json`, `mt-net --json` and `mt-quota [path] --json` use the native reports; their plain forms stay shell commands.
+- `mt-diag` includes the native `agentInfo`, `agentServices` and `agentNet` reports when available.
 
 Because the boot ISO is only downloaded for a fresh disk, an existing computer keeps its earlier agent until `mt-reset confirm` (which deletes installed state so the next start downloads the new boot image). The new ISO was rebuilt with `xorriso` from the extracted original tree plus the freshly compiled `linux/arm64` agent, and its five gzip chunks and `files.json` checksums were regenerated.
 
