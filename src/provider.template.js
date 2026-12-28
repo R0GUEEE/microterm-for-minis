@@ -56,7 +56,7 @@ if (/cpu-worker/.test(self.location)) {
 class MicroTermForMinis extends ComputerProvider {
   static id = 'local.minis.microterm-noctis';
   static name = 'MicroTerm NOCTIS';
-  static version = '1.4.0';
+  static version = '1.4.1';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;

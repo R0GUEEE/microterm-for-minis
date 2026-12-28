@@ -42,6 +42,10 @@ These run as chat commands on the computer and are handled by the provider befor
 
 Unknown `mt-*` names pass through to the guest as normal shell commands.
 
+## Emulator tuning
+
+The **Memory (GB)** setting now actually controls the guest's RAM: an earlier condition in `microterm-worker.js` compared the granted shared Wasm memory in MiB against a page count, so both 0.5 and 1 GiB settings gave the guest 512 MiB while 1 GiB still reserved 1.5 GiB of Wasm memory. Allocation now tries only caps at or below the requested size, falling back to smaller ones under memory pressure, and clamps guest RAM to the granted memory minus 256 MiB of JIT/heap headroom. The prebuilt `tinyarm.wasm` and its ABI tag are unchanged; the fix is in `patches/noctis-memory-tuning-web.patch` and `files/microterm-worker.js`.
+
 ## Data disk
 
 **Data Disk (GB)** in the computer settings sets the persistent ext4 capacity, from 2 to 64 GiB (default 64). A disk can grow: the boot image runs `resize2fs` on `/dev/vdb` at the next start, and the OPFS sparse worker keeps existing extents. It can never shrink. Use `mt-disk` to see capacity, extent count and allocated bytes; `mt-trim` runs `fstrim` and reports the bytes OPFS actually reclaimed.

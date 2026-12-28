@@ -107,8 +107,8 @@
    "bytes": 2535
   },
   "microterm-worker.js": {
-   "sha256": "521eec2d4e0a39b66b3f6d9f5fb9a100206d0586d247936fb88f82e541664f93",
-   "bytes": 89276
+   "sha256": "fce5f15153075bc66f3ad8d4e657fd45f0bdd9cb02cd387de5192818afed0848",
+   "bytes": 89441
   },
   "opfs-disk-worker.js": {
    "sha256": "31373c95435219754b9ed069d298b795204b97654325c929a889b21e7ce54568",

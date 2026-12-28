@@ -2181,7 +2181,10 @@ function allocateSharedWasmMemory(isIOS, maxMemoryPages) {
   const caps = isIOS
     ? [16384, 8192]
     : Number.isFinite(maxMemoryPages)
-      ? [Math.max(512, Math.min(65536, maxMemoryPages | 0)), 32768, 16384, 8192]
+      ? (() => {
+          const want = Math.max(512, Math.min(65536, maxMemoryPages | 0));
+          return [want, ...[32768, 16384, 8192].filter(c => c < want && c >= 512)];
+        })()
       : [65536, 49152, 32768, 16384, 8192];
   for (const cap of caps) {
     try {
@@ -2277,9 +2280,11 @@ async function boot(message) {
   const smpCount = parseSmpCount(baseArgs);
   const jitEnabled = message.jitEnabled !== false && !baseArgs.includes('-no-jit') && !baseArgs.includes('--no-jit');
   const jitStats = env.some(e => e.startsWith('TINYARM_JIT_STATS='));
+  const headroom = 256;
+  const ceiling = Math.max(256, grantedWasmMiB - headroom);
   const guestRamMiB = message.isIOS
-    ? resolveIOSGuestRamMiB(grantedWasmMiB)
-    : message.guestRamMiB && grantedWasmMiB * 16 >= (message.maxMemoryPages | 0) ? message.guestRamMiB : resolveDesktopGuestRamMiB(grantedWasmMiB);
+    ? Math.min(resolveIOSGuestRamMiB(grantedWasmMiB), ceiling)
+    : Math.min(message.guestRamMiB || resolveDesktopGuestRamMiB(grantedWasmMiB) || ceiling, ceiling);
   const effectiveGuestRamMiB = guestRamMiB || Number(message.manifest?.vmMemoryMb || 512);
   const dataDiskSizeBytes = dataDiskInode ? dataDiskInode.size : 0;
   const currentDiskGen = readDiskWriteGen();
