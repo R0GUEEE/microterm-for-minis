@@ -29,6 +29,10 @@ function world({ agentVersion = 9 } = {}) {
       });
       if (code === 'JSON.stringify(mtLog(arg))') return JSON.stringify(arg > 3 ? ['a', 'b', 'c'] : []);
       if (code === 'mtCheckpoint().then(JSON.stringify)') return JSON.stringify({ ok: true, synced: true, ms: 42, bytes: 4096 });
+      if (code === 'mtSuspend().then(JSON.stringify)') return JSON.stringify({ ok: true, synced: true, ms: 51, bytes: 8192 });
+      if (code === 'mtReboot().then(JSON.stringify)') return JSON.stringify({ ok: true });
+      if (code === 'JSON.stringify(mtSnapInfo())') return JSON.stringify({ snapshot: { ok: true, bytes: 8192, ms: 51, at: Date.now() }, checkpoint: null, resumed: false, reseed: null, filesState: false, uptimeMs: 5000, historyCount: 3, events: [] });
+      if (code === 'JSON.stringify(mtHistory(arg))') return JSON.stringify(arg > 10 ? [{ at: Date.now(), event: 'boot', detail: 'cold' }] : []);
       if (code === 'mtReset().then(JSON.stringify)') return JSON.stringify({ ok: true });
       if (code === 'mtNoteTrim(arg)') return;
       if (code === 'mtAgentInfo().then(JSON.stringify)') return JSON.stringify({ version: 4, hostname: 'noctis', kernel: '7.4.0', osRelease: { PRETTY_NAME: 'Alpine Linux 3.25.1' } });
@@ -91,11 +95,11 @@ const before = w.calls.length;
 r = await joined('mt-status');
 const status = JSON.parse(r.text);
 check('mt-status exits 0 and connects', r.exit === 0 && w.calls.length > before);
-check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.6.0' && status.jitStep === 0, status.provider);
+check('mt-status reports fork identity and config', status.provider.id === 'local.minis.microterm-noctis' && status.provider.name === 'MicroTerm NOCTIS' && status.provider.version === '1.7.0' && status.jitStep === 0, status.provider);
 check('mt-status includes clock, rng, boot, jobs', status.clock.build === 'abc' && status.rng.counters[0].calls === 7 && status.boot.diskMB === 512 && status.jobs === 0, status);
 
 r = await joined('mt-status --text');
-check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.6.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
+check('mt-status --text renders a summary', r.exit === 0 && r.text.includes('MicroTerm NOCTIS 1.7.0') && r.text.includes('cores 4') && r.text.includes('entropy 7 calls'), r.text);
 
 r = await joined('mt-log 7');
 check('mt-log forwards the line limit', r.exit === 0 && r.text === 'a\nb\nc\n' && w.calls.at(-1)[1] === 7, r.text);
@@ -109,6 +113,23 @@ r = await joined('mt-reset');
 check('mt-reset requires confirm', r.exit === 1 && r.text.includes('usage: mt-reset confirm') && w.closed === 0, r.text);
 r = await joined('mt-reset confirm');
 check('mt-reset confirm wipes, closes and forgets installed', r.exit === 0 && JSON.parse(r.text).ok && w.closed === 1 && !w.store.has('installed') && w.calls.at(-1)[0] === 'mtReset().then(JSON.stringify)', r.text);
+
+const beforeSuspend = w.closed;
+w.store.set('installed', 'https://alpinelinux.org/rootfs.tar.gz');
+r = await joined('mt-suspend');
+check('mt-suspend saves and closes the page', r.exit === 0 && JSON.parse(r.text).bytes === 8192 && w.closed === beforeSuspend + 1 && w.calls.at(-1)[0] === 'mtSuspend().then(JSON.stringify)' && w.store.has('installed'), r.text);
+r = await joined('mt-reboot');
+check('mt-reboot purges the snapshot and closes the page without wiping the disk', r.exit === 0 && JSON.parse(r.text).ok && w.closed === beforeSuspend + 2 && w.calls.at(-1)[0] === 'mtReboot().then(JSON.stringify)' && w.store.has('installed'), r.text);
+r = await joined('mt-snapinfo');
+check('mt-snapinfo reports snapshot state', r.exit === 0 && JSON.parse(r.text).snapshot.bytes === 8192, r.text);
+r = await joined('mt-snapinfo --text');
+check('mt-snapinfo --text renders a summary', r.exit === 0 && r.text.includes('last snapshot 8192 bytes') && r.text.includes('boot cold'), r.text);
+r = await joined('mt-events 20');
+check('mt-events prints an event', r.exit === 0 && r.text.includes('boot cold') && w.calls.at(-1)[1] === 20, r.text);
+r = await joined('mt-events 20 --json');
+check('mt-events --json returns JSON', r.exit === 0 && JSON.parse(r.text)[0].event === 'boot', r.text);
+r = await joined('mt-events 2');
+check('mt-events of an empty buffer fails cleanly', r.exit === 1 && r.text.includes('(no events)'), r.text);
 
 r = await joined('mt-rng');
 check('mt-rng still works', r.exit === 0 && r.text.includes('"calls":7'), r.text);
@@ -207,7 +228,7 @@ const script = /<script>(.*?)<\/script>/s.exec(page)[1];
 function pageWorld() {
   const written = [];
   const storage = new Map();
-  let listeners = {};
+  let listeners = {}, purged = false;
   const disk = {
     postMessage(m) {
       if (m.type === 'wipe') setTimeout(() => (listeners.message || []).forEach(f => f({ data: { type: 'wiped' } })), 0);
@@ -228,8 +249,8 @@ function pageWorld() {
     },
     Worker: class { constructor(name) { return name.includes('disk') ? disk : {}; } },
     BroadcastChannel: class { constructor() { this.onmessage = null; } },
-    navigator: { storage: { persist: async () => {}, getDirectory: async () => ({ removeEntry: async () => {} }) } },
-    minis: { post: async () => true, files: { state: () => 'state' } },
+    navigator: { storage: { persist: async () => {}, getDirectory: async () => ({ removeEntry: async () => {}, getDirectoryHandle: async () => ({ removeEntry: async () => { purged = true; } }) }) } },
+    minis: { post: async () => true, files: { state: () => 'state' }, onsuspend: null },
     location: { href: 'http://127.0.0.1/' },
     URL,
     fetch: async () => ({ ok: false, status: 404, text: async () => '' }),
@@ -257,7 +278,7 @@ function pageWorld() {
     rngStats = new Int32Array(new SharedArrayBuffer(20));
     Atomics.store(rngStats, 1, 3);
   `, ctx);
-  return { ctx, storage, disk };
+  return { ctx, storage, disk, get purged() { return purged; } };
 }
 
 const p = pageWorld();
@@ -270,5 +291,16 @@ check('page mtCheckpoint syncs and saves a snapshot', pr.ok && pr.synced && pr.b
 check('page mtStatus reports the last checkpoint', vm.runInContext('mtStatus().checkpoint.bytes', p.ctx) === 2097152);
 pr = await vm.runInContext('mtReset()', p.ctx);
 check('page mtReset wipes the disk and local state', pr.ok && p.storage.size === 0 && vm.runInContext('mtBoot', p.ctx) === null, pr);
+
+vm.runInContext('mtPackId = "test-pack"; mtEvent("boot", "cold");', p.ctx);
+pr = await vm.runInContext('mtSuspend()', p.ctx);
+check('page mtSuspend syncs and saves a snapshot', pr.ok && pr.bytes === 2097152 && vm.runInContext('mtStatus().snapshot.bytes', p.ctx) === 2097152, pr);
+pr = await vm.runInContext('minis.onsuspend()', p.ctx);
+check('page onSuspend uses the same save path', pr.ok && pr.bytes === 2097152, pr);
+pr = vm.runInContext('mtSnapInfo()', p.ctx);
+check('page mtSnapInfo reports snapshot and event history', pr.snapshot.bytes === 2097152 && pr.historyCount >= 3 && pr.events.some(e => e.event === 'suspend'), pr);
+check('page mtHistory clamps line count', vm.runInContext('mtHistory(2)', p.ctx).length === 2);
+pr = await vm.runInContext('mtReboot()', p.ctx);
+check('page mtReboot purges the snapshot but keeps the disk', pr.ok && p.purged && p.storage.size === 0 && vm.runInContext('mtStatus().snapshot', p.ctx) === null, { pr, purged: p.purged });
 
 finish();

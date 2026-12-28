@@ -34,6 +34,10 @@ These run as chat commands on the computer and are handled by the provider befor
 - `mt-backup [name.tar.gz]` — save the persistent data disk (`/run/data`, excluding the phone's workspace folder) as a gzip tar archive in the chat's `workspace`. Needs Phone Files write access.
 - `mt-restore <name.tar.gz> confirm` — extract that archive back onto `/run/data`. Overwrites guest data; `confirm` is required.
 - `mt-checkpoint` — sync the guest and save the machine state now, instead of waiting for the idle suspend. Refuses while commands are running.
+- `mt-suspend` — save and close the page now, freeing the emulator's memory; the next command resumes from the snapshot (with VMGenID reseed confirmation).
+- `mt-reboot` — purge the cached snapshot and cold boot from the existing disk on the next command. Unlike `mt-reset confirm`, installed packages and files are kept.
+- `mt-snapinfo [--text]` — last snapshot and checkpoint size/time, resume and reseed state, phone file state.
+- `mt-events [lines] [--json]` — recent machine events (boot, snapshot, suspend, checkpoint, reboot, reset, trim, reseed); also included in `mt-diag`.
 - `mt-reset confirm` — wipe the ext4 disk and cached VM snapshot and close the page; the next command cold boots a fresh Alpine system. Requires `confirm` and deletes installed packages and files.
 - `mt-packages [pkg...]` — list installed packages, or install validated Alpine packages with `apk add --no-cache`.
 - `mt-mirror [URL|--reset] [--update]` — show or replace `/etc/apk/repositories` on an existing disk; `--reset` derives it from the settings, `--update` refreshes the apk index.

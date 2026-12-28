@@ -56,7 +56,7 @@ if (/cpu-worker/.test(self.location)) {
 class MicroTermForMinis extends ComputerProvider {
   static id = 'local.minis.microterm-noctis';
   static name = 'MicroTerm NOCTIS';
-  static version = '1.6.0';
+  static version = '1.7.0';
   static api = 1;
   static description = 'Alpine Linux in an emulator on this iPhone. The first start downloads about 14 MB plus Alpine, the first command some tools.';
   static browser = true;
@@ -68,7 +68,7 @@ class MicroTermForMinis extends ComputerProvider {
     notes: 'It is an emulated computer with 0.5 to 1 GB of memory (see `free -m`): slower than a real one, so prefer `apk add` over compiling. It starts as a small Alpine with bash and curl; add python3, git and the like with `apk add`. '
       + 'Installed packages and files stay. TCP, UDP and ping (also traceroute) go out through the phone and only while a command is running; there is no QUIC (HTTP/3), no multicast, and nothing can connect to it from outside. '
       + 'It is paused some minutes after the last command, with everything that runs in the background. '
-      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-diag`, `mt-disk`, `mt-trim`, `mt-backup`, `mt-restore`, `mt-checkpoint`, `mt-reset confirm`, `mt-packages`, `mt-mirror`, `mt-tail`, `mt-info`, `mt-ps`, `mt-services`, `mt-quota`, `mt-net`, `mt-rng`, `mt-clock`. '
+      + 'Provider commands: `mt-help`, `mt-status`, `mt-log`, `mt-diag`, `mt-disk`, `mt-trim`, `mt-backup`, `mt-restore`, `mt-checkpoint`, `mt-suspend`, `mt-reboot`, `mt-snapinfo`, `mt-events`, `mt-reset confirm`, `mt-packages`, `mt-mirror`, `mt-tail`, `mt-info`, `mt-ps`, `mt-services`, `mt-quota`, `mt-net`, `mt-rng`, `mt-clock`. '
       + 'On a fresh disk, the Extra Packages, Alpine Mirror, Hostname, Timezone and First-Boot Setup settings are applied once on the first command.'
   };
   static fields = [
@@ -341,6 +341,10 @@ class MicroTermForMinis extends ComputerProvider {
       'mt-backup [name]         save the data disk as a tar.gz in the chat workspace',
       'mt-restore <name> confirm restore the data disk archive from the chat workspace',
       'mt-checkpoint            save the machine state now (no commands running)',
+      'mt-suspend               save and pause the machine now (free its memory)',
+      'mt-reboot                cold restart from disk without wiping it',
+      'mt-snapinfo [--text]     last snapshot, checkpoint and resume state',
+      'mt-events [lines] [--json] recent machine events',
       'mt-reset confirm         wipe the disk and snapshots, start fresh next time',
       'mt-packages [pkg...]     list installed packages, or install Alpine packages',
       'mt-mirror [URL|--reset]  show or set /etc/apk/repositories (--update refreshes)',
@@ -377,6 +381,39 @@ class MicroTermForMinis extends ComputerProvider {
       const page = await this.connect(ctx);
       return result(await page.evaluate('mtCheckpoint().then(JSON.stringify)', null, { signal: ctx.signal, timeout: 15000 }));
     }
+    if (command === 'mt-suspend') {
+      const page = await this.connect(ctx);
+      const saved = await page.evaluate('mtSuspend().then(JSON.stringify)', null, { signal: ctx.signal, timeout: 15000 });
+      await page.close().catch(() => {});
+      this.page = null;
+      return result(saved);
+    }
+    if (command === 'mt-reboot') {
+      const page = await this.connect(ctx);
+      const done = await page.evaluate('mtReboot().then(JSON.stringify)', null, { signal: ctx.signal, timeout: 15000 });
+      await page.close().catch(() => {});
+      this.page = null;
+      return result(done);
+    }
+    if (command === 'mt-snapinfo' || command === 'mt-snapinfo --text') {
+      const page = await this.connect(ctx);
+      const info = JSON.parse(await page.evaluate('JSON.stringify(mtSnapInfo())', null, { signal: ctx.signal }));
+      if (!command.endsWith('--text')) return result(JSON.stringify(info));
+      const snap = info.snapshot || info.checkpoint;
+      return result([
+        `last snapshot ${snap ? snap.bytes + ' bytes (' + snap.ms + ' ms, ' + new Date(snap.at).toISOString() + ')' : 'none'}`,
+        `last checkpoint ${info.checkpoint ? info.checkpoint.bytes + ' bytes (' + info.checkpoint.ms + ' ms)' : 'none'}`,
+        `boot ${info.resumed ? 'resumed' : 'cold'}, VMGenID reseed ${info.reseed || 'none'}`,
+        `phone file state ${info.filesState ? 'saved' : 'none'}, uptime ${info.uptimeMs} ms, ${info.historyCount} events`
+      ].join('\n'));
+    }
+    const events = /^mt-events(?:\s+(\d+))?(?:\s+(--json))?$/.exec(command);
+    if (events) {
+      const page = await this.connect(ctx);
+      const list = JSON.parse(await page.evaluate('JSON.stringify(mtHistory(arg))', Number(events[1] || 20), { signal: ctx.signal }));
+      if (events[2]) return result(JSON.stringify(list));
+      return result(list.length ? list.map(e => `${new Date(e.at).toISOString()} ${e.event} ${typeof e.detail === 'string' ? e.detail : JSON.stringify(e.detail)}`).join('\n') : '(no events)', !list.length);
+    }
     if (command === 'mt-reset' || /^mt-reset\s+/.test(command)) {
       if (command !== 'mt-reset confirm') return result('usage: mt-reset confirm — wipes the disk and snapshots; installed packages and files are lost', true);
       const page = await this.connect(ctx);
@@ -391,6 +428,7 @@ class MicroTermForMinis extends ComputerProvider {
       const status = JSON.parse(await page.evaluate('JSON.stringify(mtStatus())', null, { signal: ctx.signal }));
       const log = JSON.parse(await page.evaluate('JSON.stringify(mtLog(arg))', 200, { signal: ctx.signal }));
       const agentInfo = this.agent >= 4 ? await page.evaluate('mtAgentInfo().then(JSON.stringify)', null, { signal: ctx.signal }).catch(() => null) : null;
+      const events = JSON.parse(await page.evaluate('JSON.stringify(mtHistory(arg))', 60, { signal: ctx.signal }));
       const files = host.store.get('files');
       const c = ctx.config || {};
       return result(JSON.stringify({
@@ -400,6 +438,7 @@ class MicroTermForMinis extends ComputerProvider {
         config: { system: c.system || null, source: c.source || null, cores: c.cores, memory: c.memory, jit: c.jit, mirror: c.mirror || null, packages: c.packages || null, hostname: c.hostname || null, timezone: c.timezone || null, setup: c.setup ? '(set)' : '' },
         files: files ? { id: files.manifest?.id, version: files.manifest?.version, by: files.by, base: files.base, count: Object.keys(files.files || {}).length } : null,
         agentInfo: agentInfo ? JSON.parse(agentInfo) : null,
+        events,
         status,
         log
       }));

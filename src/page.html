@@ -11,6 +11,12 @@ function join(list) { const r = new Uint8Array(list.reduce((n, u) => n + u.lengt
 const RING = 1 << 20, PORT = 64;
 let vm = null, disk = null, ring, ringCtl, consoleTail = '', saved = null, stopped = null;
 let bootNotes = [], mtBoot = null, lastCheckpoint = null, lastTrim = null;
+let lastSnapshot = null, mtPackId = '', rebooting = false;
+const mtEvents = [];
+function mtEvent(event, detail) {
+  mtEvents.push({ at: Date.now(), ms: Math.round(performance.now()), event, detail });
+  if (mtEvents.length > 60) mtEvents.shift();
+}
 const events = { up: null, mode: null };
 const once = name => new Promise(ok => { events[name] = ok; });
 
@@ -435,7 +441,11 @@ async function boot({ manifest, build, jitStep, cores, memoryMB, diskMB, reposit
     } else if (m.type === 'stdout') fromVM(new Uint8Array(m.buffer));
     else if (m.type === 'stderr') notes.push(dec.decode(new Uint8Array(m.buffer)).slice(0, 300));
     else if (m.type === 'vm-boot-mode') events.mode(m);
-    else if (m.type === 'snapshot-saved') { if (saved) saved(m); }
+    else if (m.type === 'snapshot-saved') {
+      if (saved) saved(m);
+      lastSnapshot = { ok: !!m.ok, bytes: m.snapshotBytes, at: Date.now(), diskWriteGen: m.diskWriteGen };
+      mtEvent('snapshot', { ok: !!m.ok, bytes: m.snapshotBytes });
+    }
     else if (m.type === 'worker-debug' && m.level !== 'info') notes.push(m.event + ' ' + JSON.stringify(m.details).slice(0, 300));
     else if (m.type === 'status' && (m.status === 'error' || m.status === 'exit')) {
       stopped = m.detail || m.status;
@@ -465,6 +475,7 @@ async function boot({ manifest, build, jitStep, cores, memoryMB, diskMB, reposit
   if (how.resumedFromSnapshot) {
     await Promise.race([waitForReseed(rngStats, () => reseedNotice), dead]);
     mtClock.resumeReseed = 'confirmed';
+    mtEvent('reseed', 'confirmed');
   }
   let h = how.resumedFromSnapshot ? await Promise.race([greet(6000), dead]) : null;
   if (!h) {
@@ -481,8 +492,10 @@ async function boot({ manifest, build, jitStep, cores, memoryMB, diskMB, reposit
   // start) would be refused on a small machine.
   await Promise.race([quietly('echo 1 > /proc/sys/vm/overcommit_memory'), dead, sleep(5000)]);
   bootNotes = notes;
+  mtPackId = manifest.id || 'default';
   Object.assign(mtClock, { build, jitStep, cores, memoryMB, resumed: how.resumedFromSnapshot, safeMode: !!h.safeMode });
   mtBoot = { prepare: Math.round(t1 - t0), boot: Math.round(t2 - t1), diskMB: Math.round(ready.sizeBytes / 1048576), resumed: !!how.resumedFromSnapshot, safeMode: !!h.safeMode, systemBytes: system && system.bytes };
+  mtEvent('boot', { resumed: mtBoot.resumed, safeMode: mtBoot.safeMode, prepare: mtBoot.prepare, boot: mtBoot.boot, version: h.version });
   return { clock: mtClock, version: h.version, system, resumed: how.resumedFromSnapshot, prepare: mtBoot.prepare, boot: mtBoot.boot, diskMB: mtBoot.diskMB, safeMode: h.safeMode, notes };
 }
 let booting = null;
@@ -514,10 +527,15 @@ function mtStatus() {
     uptimeMs: Math.round(performance.now()),
     logLines: bootNotes.length + consoleTail.split('\n').filter(Boolean).length,
     checkpoint: lastCheckpoint,
+    snapshot: lastSnapshot,
+    historyCount: mtEvents.length,
     figures: figures && performance.now() - asked < 10000 ? figures : null
   };
 }
-function mtNoteTrim(bytes) { lastTrim = { bytes: Math.max(0, Math.round(Number(bytes) || 0)), at: Date.now() }; }
+function mtNoteTrim(bytes) {
+  lastTrim = { bytes: Math.max(0, Math.round(Number(bytes) || 0)), at: Date.now() };
+  mtEvent('trim', lastTrim.bytes);
+}
 function mtDiskStatus() {
   return new Promise((ok, fail) => {
     const timer = setTimeout(() => { disk.removeEventListener('message', on); fail(new Error('disk status timed out')); }, 5000);
@@ -557,6 +575,7 @@ async function mtCheckpoint(limit = 9000) {
     const r = await Promise.race([done, sleep(Math.max(0, Math.min(Number(limit) || 9000, 9000)))]);
     if (!r || !r.ok) throw new Error('the checkpoint did not finish in time');
     lastCheckpoint = { ok: true, synced: !!synced, ms: Math.round(performance.now() - t), bytes: r.snapshotBytes };
+    mtEvent('checkpoint', lastCheckpoint);
     return lastCheckpoint;
   } finally { checkpointBusy = false; }
 }
@@ -580,24 +599,67 @@ async function mtReset() {
   consoleTail = '';
   mtBoot = null;
   lastCheckpoint = null;
+  lastSnapshot = null;
+  mtEvent('reset', 'disk wiped');
   return { ok: true };
 }
 
-// Closed for being idle: the whole machine is saved, and goes on from there.
+// Save the machine state and the phone's open file numbers.
 // Should that fail, the disk is still good: the next start boots from it.
-minis.onsuspend = async () => {
-  if (!booting || jobs.size || stopped) return;
-  await booting;
-  const asked = performance.now(), no = nextId; nextId += 2;
-  const synced = await Promise.race([new Promise(ok => { stream(no, t => { if (t === CLOSE) ok(true); }); frame(OPEN, no, enc.encode('{"k":"sync"}')); }), sleep(3000)]);
+async function saveMachine(limit = 9000) {
+  const asked = performance.now(), num = nextId; nextId += 2;
+  const synced = await Promise.race([new Promise(ok => { stream(num, t => { if (t === CLOSE) ok(true); }); frame(OPEN, num, enc.encode('{"k":"sync"}')); }), sleep(3000)]);
   const t = performance.now(), done = new Promise(ok => { saved = ok; });
   feed('S|0|/snap/snapshot.bin');
   // The app waits for 10 s in all. A machine of 0.5 GB took 3 s on an iPhone XS Max, one
   // of 0.75 GB with other data in every page more than 6 when the phone was short of memory.
-  const r = await Promise.race([done, sleep(Math.max(9000 - (t - asked), 0))]);
-  // The files its kernel holds, by their numbers: it stands still now. Without
-  // them it does not go on: the next start is a new one.
+  const r = await Promise.race([done, sleep(Math.max(0, limit - (t - asked)))]);
   if (r && r.ok && filesOn) { await sleep(20); sendQuiet(); localStorage.setItem('files', await minis.files.state()); }
-  return { synced: !!synced, ok: !!(r && r.ok), ms: Math.round(performance.now() - t), bytes: r && r.snapshotBytes };
+  const result = { synced: !!synced, ok: !!(r && r.ok), ms: Math.round(performance.now() - t), bytes: r && r.snapshotBytes };
+  if (result.ok) lastSnapshot = { ok: true, bytes: result.bytes, ms: result.ms, at: Date.now(), synced: result.synced };
+  mtEvent('suspend', result);
+  return result;
+}
+async function mtSuspend(limit = 9000) {
+  if (!booting || jobs.size || stopped) throw new Error('the machine is busy: stop running commands before suspending');
+  await booting;
+  const r = await saveMachine(limit);
+  if (!r.ok) throw new Error('the machine could not be saved in time');
+  return r;
+}
+async function mtReboot() {
+  if (!booting || jobs.size) throw new Error('the machine is busy: stop running commands before a reboot');
+  await booting;
+  rebooting = true;
+  const root = await navigator.storage.getDirectory();
+  await root.getDirectoryHandle('microterm-snapshots').then(d => d.removeEntry(mtPackId, { recursive: true })).catch(() => {});
+  localStorage.clear();
+  lastSnapshot = null;
+  lastCheckpoint = null;
+  mtEvent('reboot', 'snapshot purged, disk kept');
+  return { ok: true };
+}
+function mtSnapInfo() {
+  return {
+    snapshot: lastSnapshot,
+    checkpoint: lastCheckpoint,
+    resumed: !!(mtBoot && mtBoot.resumed),
+    reseed: mtClock.resumeReseed || null,
+    filesState: !!localStorage.getItem('files'),
+    uptimeMs: Math.round(performance.now()),
+    historyCount: mtEvents.length,
+    events: mtEvents.slice(-60)
+  };
+}
+function mtHistory(limit) {
+  const n = Math.max(1, Math.min(Math.trunc(Number(limit)) || 20, 60));
+  return mtEvents.slice(-n);
+}
+
+// Closed for being idle: the whole machine is saved, and goes on from there.
+minis.onsuspend = async () => {
+  if (rebooting || !booting || jobs.size || stopped) return;
+  await booting;
+  return saveMachine(9000);
 };
 </script>
